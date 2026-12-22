@@ -1,0 +1,96 @@
+<div align="center">
+
+# Epode Eval
+
+**Evaluation and benchmarks for base and chat language models: reasoning, code, instruction following, function calling, long
+context, and tokenizer-independent language modelling.**
+
+[Models and training](https://github.com/epode-lab/epode) · [Post-training](https://github.com/epode-lab/epode-posttraining) · [Inference](https://github.com/epode-lab/epode-inference)
+
+</div>
+
+This is the evaluation code behind the [Epode](https://github.com/epode-lab/epode) models. It works on any model: a local Hugging Face
+checkpoint, any OpenAI-compatible server (vLLM, SGLang, TGI, llama.cpp server), or a model inside a training process.
+
+## Design rules
+
+- **The model's own chat template, zero-shot, greedy.** No few-shot examples and no model-specific prompt wording, so a chat model
+  is judged on how it answers a plain question.
+- **Every rule is written down.** Answer extraction, code-test execution and constraint checking live in one module
+  ([`epode_eval/scoring.py`](epode_eval/scoring.py)) and are described in [`docs/PROTOCOLS.md`](docs/PROTOCOLS.md).
+- **Sample sizes and uncertainty come with every score.** Each task reports n and a 95 % bootstrap interval;
+  [`stats.paired_diff`](epode_eval/stats.py) compares two models on the same items, which is the only fair way to call a change real.
+  About 500 items give a standard error near 2.2 points.
+- **Fixed, seeded samples.** Where a task uses a subset of a large test set, the subset is fixed by a seed; `--full` runs everything.
+- **Tests that cannot be gamed.**
+  - Code passes only if the tests run to the end: a sentinel is printed after the asserts, so `sys.exit(0)` in a solution is a fail.
+  - Function calls are matched argument by argument (the BFCL AST rules), and calling nothing is the right answer on the irrelevance items.
+  - RealBench compares the probability of two plain texts, so there is no format to learn and the tokenizer does not matter. Its items
+    come from text written after the models' training data, and they are not published.
+- **No test data in training.** The Epode training sets are filtered against every benchmark here with a 13-gram index (see the
+  post-training repository).
+
+## Suites
+
+| Suite | What it measures | Items | For |
+|---|---|---|---|
+| [`epode_eval`](epode_eval/) chat suite | IFEval, IFBench, Multi-IF (3 turns, en / zh), GSM8K, GSM-Plus, MATH-500, HumanEval, MBPP, MMLU, C-Eval, LogiQA, BFCL v3, open-prompt hygiene (natural stop, loops, length) | 13 tasks, about 7,300 items | chat models |
+| [`long_context`](long_context/) | RULER (13 tasks), needle-in-a-haystack grid (10 depths × English / Chinese), LongBench, LongBench v2, InfiniteBench, MRCR, NoLiMa, at 4K–128K tokens counted in each model's own tokenizer | 325 per RULER length | chat and base models |
+| [`realbench`](realbench/) | Minimal pairs from fresh real-world text: language (entities, connectives, order, agreement), code (identifiers, behaviour-changing mutations), maths (coefficients, signs, variables) | 21,432 core pairs | base models |
+| [`daily_lang`](daily_lang/) | Everyday language: English and Chinese grammar (BLiMP, ZhoBLiMP), commonsense and stories, pragmatics, dialogue, social norms | 7 units of lm-eval tasks | base models |
+| [`compat`](compat/) | That a model directory loads with plain `transformers` and that its Jinja chat template (tool calling included) reproduces the training token ids | — | releases |
+
+## Quick start
+
+```bash
+pip install -r requirements.txt
+# chat suite on a local model (any architecture transformers can load; trust_remote_code is on)
+python -m epode_eval.run --hf Qwen/Qwen3-8B --tasks ifeval,gsm8k,math500,humaneval --out results/qwen3-8b
+# the same against a server
+python -m epode_eval.run --openai http://127.0.0.1:8000/v1 --model my-model --tasks all --out results/my-model
+# quick check: 50 items per task
+python -m epode_eval.run --hf PATH --tasks all --limit 50 --out results/smoke
+```
+
+IFBench and Multi-IF use the checker classes of their official repositories:
+`git clone https://github.com/allenai/IFBench` and `git clone https://github.com/facebookresearch/Multi-IF`, then point
+`EPODE_EVAL_IFBENCH` and `EPODE_EVAL_MULTIIF` at the clones.
+
+Long context:
+
+```bash
+cd long_context && python longx_fetch_data.py                 # public benchmark data into ./evaldata
+python run_hf.py --hf PATH --benches ruler,niah --lengths 4k,8k,16k,32k --out ../results/lc_mymodel
+```
+
+RealBench scores a model with `python realbench/pair_score.py --hf PATH --items CORE_DIR --out PREFIX`; the item builders
+(`make_pairs.py`, `build_core.py`) make a new item set from your own fresh documents. Our item set is kept private on purpose.
+
+## Results
+
+Current numbers for the Epode models and the reference models are in [`results/README.md`](results/README.md). In short:
+
+- **RealBench** (medium + hard pairs): Odyssey 15B, still in training, scores 84.73. That puts it between Qwen3-1.7B-Base (85.27) and
+  Saga 7B (84.08). Code 89.79, maths 91.04.
+- **Odyssey 15B base** at step 38,000: avg8 70.94, MMLU 52.07, GSM8K 59.29, MBPP 46.60.
+- **Odyssey 15B chat**, first post-training run: IFEval 52.5, MMLU 50.8, natural stop 98.7 %, loops 2.3 %.
+- **Long context**: the base model was trained at 4,096 tokens. RULER goes 66.0 → 20.2 from 4K to 16K; long-context training is in
+  progress.
+
+## Layout
+
+```
+epode_eval/       chat suite: backends (Hugging Face, OpenAI-compatible, callable), tasks, scoring, statistics, command line
+long_context/     request builders and scorers of the long-context benchmarks, a runner for any Hugging Face model, a runner for
+                  in-process models (lx_task.py), the length-aware attention patch used by Epode (patch_logn.py)
+realbench/        minimal-pair item builder, core-set selection, scorer, summary with document-level intervals
+daily_lang/       everyday-language units (lm-eval task groups) and their runner
+compat/           Jinja chat template with tool calling, Hugging Face directory builder, template and loading tests
+results/          result tables
+docs/             protocols of every task
+```
+
+## Licences
+
+Code: Apache-2.0. The benchmarks are downloaded at run time from their owners and keep their own licences (for example Multi-IF is
+CC BY-NC 2.0 and NoLiMa uses the Adobe Research licence, both non-commercial; BFCL is Apache-2.0).

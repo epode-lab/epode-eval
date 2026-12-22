@@ -1,0 +1,7 @@
+d_grammar_en	blimp,bigbench_hyperbaton_multiple_choice,bigbench_nonsense_words_grammar_multiple_choice	0	auto	64	0	0	English grammar: BLiMP 67 minimal-pair sets, adjective order, grammar of nonsense words
+d_grammar_zh	zhoblimp	0	auto	64	0	0	Chinese grammar: ZhoBLiMP minimal pairs
+d_everyday_en	social_iqa,commonsense_qa,xstorycloze_en,wsc273,copa,xwinograd_en,piqa,hellaswag,winogrande	0	auto	64	0	0	English everyday situations and commonsense
+d_everyday_zh	xstorycloze_zh,xcopa_zh,xwinograd_zh	0	auto	64	0	0	Chinese everyday stories, cause and effect, pronouns
+d_pragmatics	bigbench_implicatures_multiple_choice,bigbench_metaphor_understanding_multiple_choice,bigbench_figure_of_speech_detection_multiple_choice,bigbench_irony_identification_multiple_choice,bigbench_english_proverbs_multiple_choice,bigbench_understanding_fables_multiple_choice,bigbench_presuppositions_as_nli_multiple_choice,bigbench_sentence_ambiguity_multiple_choice,bigbench_timedial_multiple_choice,bigbench_social_support_multiple_choice,bigbench_intent_recognition_multiple_choice,bigbench_riddle_sense_multiple_choice	0	auto	64	0	0	Pragmatics, figurative language, idioms, everyday dialogue
+d_dialogue	mutual,mutual_plus	0	auto	64	0	0	Multi-turn everyday dialogue: pick the right next reply
+d_social	moral_stories	0	auto	64	0	0	Everyday social norms

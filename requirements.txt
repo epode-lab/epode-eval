@@ -1,0 +1,14 @@
+# core
+torch>=2.4
+transformers>=4.45
+datasets>=2.20
+huggingface_hub>=0.24
+tokenizers>=0.19
+# checkers and scorers
+lm-eval>=0.4.5          # IFEval instruction checkers, everyday-language tasks
+math-verify>=0.5        # lenient maths answer checking
+langdetect
+nltk
+immutabledict
+jsonschema
+# optional: IFBench and Multi-IF checkers come from their repositories (git clone, see README)
