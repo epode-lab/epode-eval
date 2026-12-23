@@ -73,5 +73,13 @@
   "bfcl_s": 51.1
  },
  "model": "Odyssey chat r003 (step-37,750 ramp merge + r003 trunk), BF16, vLLM, greedy",
- "date": "2026-12-23"
+ "date": "2026-12-23",
+ "musr_base_38750": {
+  "overall": 35.85,
+  "murder_mysteries": 48.4,
+  "object_placements": 30.08,
+  "team_allocation": 29.2,
+  "n": 756,
+  "protocol": "lm-eval leaderboard_musr, 0-shot, acc_norm, base model step-38,750 ramp merge, BF16"
+ }
 }

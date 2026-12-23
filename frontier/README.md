@@ -30,10 +30,12 @@ Measured on 2026-12-23 with vLLM at BF16 on one GPU. The whole set takes about 4
 | LiveCodeBench v6 (2025+) | 6.59 pass@1 | easy 20.0 (45), medium 5.45 (55), hard 0.0 (82) |
 | BFCL v3, single-turn AST | 23.5 | `--tasks bfcl --full`, see the main README |
 
+MuSR (multistep soft reasoning, 756 items, lm-eval `leaderboard_musr`, 0-shot, normalised accuracy) is a likelihood task, so it was run on the **base model** (step-38,750 ramp merge) instead: 35.85 overall, with murder mysteries 48.4, object placements 30.1 and team allocation 29.2. All three are close to chance (2, about 3 and 3 options).
+
 Results are in [`results/odyssey_r003.json`](results/odyssey_r003.json).
 
 What the numbers show:
 
-- **Frontier maths and HLE are at or near the floor** at this scale. AIME is 0 for both the base and the chat model. HLE multiple choice is near chance.
+- **Frontier maths, HLE and MuSR are at or near the floor** at this scale. AIME is 0 for both the base and the chat model. HLE multiple choice and MuSR are near chance.
 - **OlympiadBench and LiveCodeBench easy problems still separate models.** These two are the frontier sets worth tracking from checkpoint to checkpoint.
 - **SimpleQA measures memorised long-tail facts.** A 1.9B-active model gets few of them right and almost never abstains (0.39%), so it states a wrong answer instead of declining. That is a calibration target for post-training.
