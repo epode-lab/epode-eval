@@ -24,3 +24,8 @@ jobs:
       lint: ruff check --select E9,F63,F7 .
       install: python -m pip install "pytest>=8"
       version-command: python -c "import epode_eval; print(epode_eval.__version__)"
+
+  # One tool call across the inference server, the agent harness and the evaluation backend, and the written files against the
+  # specifications; this repository at this commit, the others at main.
+  integration:
+    uses: epode-lab/.github/.github/workflows/integration.yml@main
