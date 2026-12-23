@@ -44,6 +44,7 @@ checkpoint, any OpenAI-compatible server (vLLM, SGLang, TGI, llama.cpp server), 
 | [`lang`](lang/) | Real-world language understanding cut from the fresh documents: next paragraph, sentence order, numeric consistency, question–answer and title matching | 17,824 items | base models |
 | [`ueval`](ueval/) | Understanding without an answer format: entity tracking, logic, event order, dialogue, persona consistency, coherence, maths, code output; English and Chinese, 4 levels | 8,160 items | base models |
 | [`daily_lang`](daily_lang/) | Everyday language: English and Chinese grammar (BLiMP, ZhoBLiMP), commonsense and stories, pragmatics, dialogue, social norms | 7 units of lm-eval tasks | base models |
+| [`frontier`](frontier/) | Frontier sets: OlympiadBench, AIME 2024 / 2025, Humanity's Last Exam (text-only), SimpleQA, LiveCodeBench v6 (problems from 2025 on), against any OpenAI-compatible server | 7,400 | chat models |
 | [`compat`](compat/) | That a model directory loads with plain `transformers` and that its Jinja chat template (tool calling included) reproduces the training token ids | — | releases |
 
 ## Quick start
@@ -99,6 +100,7 @@ fluid/            knowledge-free reasoning item generator and whole-string score
 lang/             real-world language items cut from fresh documents, and their scorer
 ueval/            UEval items (data/), generator, independent verifier, lm-eval task builder, summary
 daily_lang/       everyday-language units (lm-eval task groups) and their runner
+frontier/         frontier-benchmark fetcher and runner (server based), results of the Odyssey chat model
 compat/           Jinja chat template with tool calling, Hugging Face directory builder, template and loading tests
 results/          result tables
 docs/             protocols of every task

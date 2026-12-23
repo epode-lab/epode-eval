@@ -1,0 +1,77 @@
+{
+ "olympiad": {
+  "accuracy": 12.46,
+  "n": 674,
+  "no_boxed": 49,
+  "seconds": 65
+ },
+ "aime": {
+  "by_year": {
+   "aime24": [
+    0.0,
+    30
+   ],
+   "aime25": [
+    0.0,
+    30
+   ]
+  },
+  "n": 60,
+  "seconds": 25
+ },
+ "hle": {
+  "accuracy": 5.47,
+  "n": 2158,
+  "multiple_choice": 14.81,
+  "n_mc": 513,
+  "grading": "text-only; exact-match answers by normalised string (approximate, no LLM judge)",
+  "seconds": 63
+ },
+ "simpleqa": {
+  "correct": 1.8,
+  "abstained": 0.39,
+  "correct_given_attempted": 1.81,
+  "n": 4326,
+  "grading": "approximate: normalised gold answer contained in the reply (no LLM judge)",
+  "seconds": 15
+ },
+ "lcb": {
+  "pass1": 6.59,
+  "n": 182,
+  "by_difficulty": {
+   "easy": [
+    20.0,
+    45
+   ],
+   "medium": [
+    5.45,
+    55
+   ],
+   "hard": [
+    0.0,
+    82
+   ]
+  },
+  "window": "contest_date >= 2025-01-01, release_v6",
+  "seconds": 36
+ },
+ "bfcl": {
+  "bfcl_n": 1240,
+  "bfcl_stop": 97.9,
+  "bfcl_loop": 3.95,
+  "bfcl_len": 92.8,
+  "bfcl_simple": 37.0,
+  "bfcl_multiple": 31.0,
+  "bfcl_parallel": 12.0,
+  "bfcl_parallel_multiple": 14.0,
+  "bfcl_irrelevance": 92.5,
+  "bfcl": 23.5,
+  "bfcl_ci95": [
+   23.6,
+   28.9
+  ],
+  "bfcl_s": 51.1
+ },
+ "model": "Odyssey chat r003 (step-37,750 ramp merge + r003 trunk), BF16, vLLM, greedy",
+ "date": "2026-12-23"
+}
