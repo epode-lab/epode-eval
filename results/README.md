@@ -28,7 +28,8 @@ each model family the ranking by size is reproduced exactly (Spearman 1.0 on eve
 | Average to step | Tokens | avg8 | MMLU (5-shot) | MMLU-Pro | GSM8K (8-shot CoT, strict) | GSM-Plus | MATH (math_verify) | BBH | HumanEval | MBPP | IFEval prompt / inst | held-out BPB |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
 | 38,000 | 159B | 70.94 | 52.07 | 26.88 | 59.29 | 30.12 | 36.58 | 41.25 | 42.68 | 46.60 | 39.56 / 52.88 | 0.5381 |
-| 38,500 | 161B | 71.11 | 52.13 | 27.11 | 59.21 | 30.29 | — | — | 41.46 | 46.00 | 38.82 / — | 0.5375 |
+| 38,500 | 161B | 71.11 | 52.13 | 27.11 | 59.21 | 30.29 | 36.58 | 42.01 | 41.46 | 46.00 | 38.82 / — | 0.5375 |
+| 38,750 | 163B | 71.12 | 52.16 | 27.15 | 59.59 | 30.00 | 36.76 | 41.53 | 41.46 | 46.60 | 37.15 / 51.32 | 0.5373 |
 
 ## Odyssey 15B chat, fast chat suite (`epode_eval`, greedy, zero-shot; post-training in progress)
 
