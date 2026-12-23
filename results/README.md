@@ -23,11 +23,12 @@ pairs a reference model could not separate without the context (the scored part)
 By family (medium + hard): Odyssey 15B scores code 89.79 (n = 1,812), language 82.01 (n = 8,072) and maths 91.04 (n = 2,021). Within
 each model family the ranking by size is reproduced exactly (Spearman 1.0 on every family).
 
-## Odyssey 15B base, official suite (lm-eval 0.4.13; steep-ramp checkpoint average to step 38,000, 159B tokens)
+## Odyssey 15B base, official suite (lm-eval 0.4.13; steep-ramp checkpoint averages)
 
-| avg8 | MMLU (5-shot) | MMLU-Pro | GSM8K (8-shot CoT, strict) | GSM-Plus | MATH (math_verify) | BBH | HumanEval | MBPP | IFEval prompt / inst | held-out BPB |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
-| 70.94 | 52.07 | 26.88 | 59.29 | 30.12 | 36.58 | 41.25 | 42.68 | 46.60 | 39.56 / 52.88 | 0.5381 |
+| Average to step | Tokens | avg8 | MMLU (5-shot) | MMLU-Pro | GSM8K (8-shot CoT, strict) | GSM-Plus | MATH (math_verify) | BBH | HumanEval | MBPP | IFEval prompt / inst | held-out BPB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| 38,000 | 159B | 70.94 | 52.07 | 26.88 | 59.29 | 30.12 | 36.58 | 41.25 | 42.68 | 46.60 | 39.56 / 52.88 | 0.5381 |
+| 38,500 | 161B | 71.11 | 52.13 | 27.11 | 59.21 | 30.29 | — | — | 41.46 | 46.00 | 38.82 / — | 0.5375 |
 
 ## Odyssey 15B chat, fast chat suite (`epode_eval`, greedy, zero-shot; post-training in progress)
 
@@ -35,6 +36,33 @@ each model family the ranking by size is reproduced exactly (Spearman 1.0 on eve
 |---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | base | 38.82 | 18.33 | 21.33 / 20.89 | 60.8 | 43.0 | 43.9 | 43.6 | 43.33 | 42.5 | 28.11 | 23.56 | 94.67 | 13.33 |
 | SFT (teacher set + multiple-choice rows) | 52.5 | 20.67 | 30.22 / 24.44 | 60.4 | 45.0 | 48.78 | 45.6 | 50.83 | 48.33 | 35.94 | 18.94 | 98.67 | 2.33 |
+| SFT + GRPO on instructions, code and maths, 150 rounds (r003) | **60.44** | **22.33** | **33.33 / 27.33** | **64.4** | 44.2 | **50.0** | **47.2** | **51.83** | **50.33** | **36.71** | **21.56** | 96.67 | 2.67 |
+
+The SFT and RL models answer about half of the English open prompts in Chinese (s030 94 / 200, r003 95 / 200; base model 0 / 200).
+The cause is in the teacher-written SFT set: 18 % of its English prompts have Chinese answers. The open-prompt hygiene scores above do
+not capture this, and a language-match check is being added.
+
+## Fresh text, fluid reasoning, language understanding, UEval
+
+Full tables with every reference model are in each suite's README: [`fresh_text`](../fresh_text/README.md),
+[`fluid`](../fluid/README.md), [`lang`](../lang/README.md), [`ueval`](../ueval/README.md).
+
+| Model | Fresh-text bpb (lower is better) | Fluid reasoning score | Language understanding (mean %) | UEval |
+|---|---:|---:|---:|---:|
+| Qwen3-14B-Base | **0.5991** | **0.637** | — | **72.2** |
+| Qwen3-30B-A3B-Base | **0.5991** | 0.621 | — | 66.0 |
+| Qwen3-8B-Base | 0.6218 | 0.595 | — | 52.5 |
+| Qwen3-4B-Base | 0.6507 | 0.570 | **81.2** | 64.3 |
+| DeepSeek-V2-Lite | 0.6611 | 0.347 | — | 46.2 |
+| OLMo-2-1124-7B | 0.6791 | 0.388 | — | 49.1 |
+| Qwen1.5-MoE-A2.7B | 0.6852 | 0.356 | — | 47.6 |
+| Qwen3-1.7B-Base | 0.7010 | 0.445 | 79.6 | 50.3 |
+| **Odyssey 15B** (in training) | 0.7058 | 0.357 | 80.0 | 42.3 |
+| OLMoE-1B-7B-0125 | 0.7097 | 0.234 | — | 38.4 |
+| Saga 7B | 0.7245 | 0.402 | 79.8 | 45.3 |
+| Qwen3-0.6B-Base | 0.7763 | 0.350 | 78.7 | 43.2 |
+
+Odyssey rows: fresh text and fluid at the step-37,250 average, language understanding at step 37,500, UEval at step 38,000.
 
 ## Odyssey 15B long context (RULER 13 tasks × 25 items; needle grid 10 depths × English / Chinese × 2)
 

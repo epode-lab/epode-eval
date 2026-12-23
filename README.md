@@ -3,7 +3,7 @@
 # Epode Eval
 
 **Evaluation and benchmarks for base and chat language models: reasoning, code, instruction following, function calling, long
-context, and tokenizer-independent language modelling.**
+context, fresh-text language modelling and tokenizer-independent understanding tests.**
 
 [Models and training](https://github.com/epode-lab/epode) · [Post-training](https://github.com/epode-lab/epode-posttraining) · [Inference](https://github.com/epode-lab/epode-inference)
 
@@ -27,6 +27,8 @@ checkpoint, any OpenAI-compatible server (vLLM, SGLang, TGI, llama.cpp server), 
   - Function calls are matched argument by argument (the BFCL AST rules), and calling nothing is the right answer on the irrelevance items.
   - RealBench compares the probability of two plain texts, so there is no format to learn and the tokenizer does not matter. Its items
     come from text written after the models' training data, and they are not published.
+  - The fresh-text set and the language items cut from it are not published either, so they stay out of future training crawls; the
+    builders make a set of the same design for any date. Generated suites (fluid reasoning, UEval) are rebuilt from a seed.
 - **No test data in training.** The Epode training sets are filtered against every benchmark here with a 13-gram index (see the
   post-training repository).
 
@@ -37,6 +39,10 @@ checkpoint, any OpenAI-compatible server (vLLM, SGLang, TGI, llama.cpp server), 
 | [`epode_eval`](epode_eval/) chat suite | IFEval, IFBench, Multi-IF (3 turns, en / zh), GSM8K, GSM-Plus, MATH-500, HumanEval, MBPP, MMLU, C-Eval, LogiQA, BFCL v3, open-prompt hygiene (natural stop, loops, length) | 13 tasks, about 7,300 items | chat models |
 | [`long_context`](long_context/) | RULER (13 tasks), needle-in-a-haystack grid (10 depths × English / Chinese), LongBench, LongBench v2, InfiniteBench, MRCR, NoLiMa, at 4K–128K tokens counted in each model's own tokenizer | 325 per RULER length | chat and base models |
 | [`realbench`](realbench/) | Minimal pairs from fresh real-world text: language (entities, connectives, order, agreement), code (identifiers, behaviour-changing mutations), maths (coefficients, signs, variables) | 21,432 core pairs | base models |
+| [`fresh_text`](fresh_text/) | Bits per byte on 10,011 documents from 22 domains, all published after every compared model's training data; fairness audit (same bytes, same context for every tokenizer), overlap scan against training data, learning from the context (rare-word reuse, position) | 10,011 documents | base models |
+| [`fluid`](fluid/) | Reasoning without world knowledge: induction, variable binding, state tracking, invented operators, made-up translation tables, program output, ordering, sequences, tables, written rules; 5 levels each | 10,000 items | base models |
+| [`lang`](lang/) | Real-world language understanding cut from the fresh documents: next paragraph, sentence order, numeric consistency, question–answer and title matching | 17,824 items | base models |
+| [`ueval`](ueval/) | Understanding without an answer format: entity tracking, logic, event order, dialogue, persona consistency, coherence, maths, code output; English and Chinese, 4 levels | 8,160 items | base models |
 | [`daily_lang`](daily_lang/) | Everyday language: English and Chinese grammar (BLiMP, ZhoBLiMP), commonsense and stories, pragmatics, dialogue, social norms | 7 units of lm-eval tasks | base models |
 | [`compat`](compat/) | That a model directory loads with plain `transformers` and that its Jinja chat template (tool calling included) reproduces the training token ids | — | releases |
 
@@ -72,8 +78,11 @@ Current numbers for the Epode models and the reference models are in [`results/R
 
 - **RealBench** (medium + hard pairs): Odyssey 15B, still in training, scores 84.73. That puts it between Qwen3-1.7B-Base (85.27) and
   Saga 7B (84.08). Code 89.79, maths 91.04.
-- **Odyssey 15B base** at step 38,000: avg8 70.94, MMLU 52.07, GSM8K 59.29, MBPP 46.60.
-- **Odyssey 15B chat**, first post-training run: IFEval 52.5, MMLU 50.8, natural stop 98.7 %, loops 2.3 %.
+- **Fresh text** (bits per byte, lower is better): Qwen3-14B-Base and Qwen3-30B-A3B-Base 0.599, DeepSeek-V2-Lite 0.661, Odyssey 15B
+  0.706, Saga 7B 0.725 (15 models). Odyssey makes the most use of new words that the document itself has introduced.
+- **Fluid reasoning** (0 = guessing, 1 = all correct): Qwen3-14B-Base 0.64, Saga 7B 0.40, Odyssey 15B 0.36 (15 models).
+- **Odyssey 15B base** at step 38,500 (161B of 300B tokens): avg8 71.11, MMLU 52.13, MMLU-Pro 27.11, GSM8K 59.21.
+- **Odyssey 15B chat** after SFT and RL (r003): IFEval 60.4, GSM8K 64.4, HumanEval 50.0, MMLU 51.8, natural stop 96.7 %, loops 2.7 %.
 - **Long context**: the base model was trained at 4,096 tokens. RULER goes 66.0 → 20.2 from 4K to 16K; long-context training is in
   progress.
 
@@ -84,6 +93,11 @@ epode_eval/       chat suite: backends (Hugging Face, OpenAI-compatible, callabl
 long_context/     request builders and scorers of the long-context benchmarks, a runner for any Hugging Face model, a runner for
                   in-process models (lx_task.py), the length-aware attention patch used by Epode (patch_logn.py)
 realbench/        minimal-pair item builder, core-set selection, scorer, summary with document-level intervals
+fresh_text/       fresh-document fetcher and cleaner, per-byte scorer, fairness audit, training-data overlap scan, context-use
+                  analysis; dev/ = the earlier dev split (builder and scorer)
+fluid/            knowledge-free reasoning item generator and whole-string scorer
+lang/             real-world language items cut from fresh documents, and their scorer
+ueval/            UEval items (data/), generator, independent verifier, lm-eval task builder, summary
 daily_lang/       everyday-language units (lm-eval task groups) and their runner
 compat/           Jinja chat template with tool calling, Hugging Face directory builder, template and loading tests
 results/          result tables
