@@ -11,7 +11,8 @@ zero-shot, the model's own chat template; 256 requests in flight by default. Dat
   lcb        LiveCodeBench release_v6, problems dated 2025-01-01 or later; stdin programs and LeetCode-style functions are run
              against all public and private tests (6 s per test, separate processes)
   aime       AIME 2024 and 2025 (30 + 30), answer in \\boxed{}, exact integer match
-Writes OUT_DIR/TASK.json (scores, n) and OUT_DIR/TASK.samples.jsonl."""
+Writes OUT_DIR/TASK.json (scores, n, request_errors, complete) and OUT_DIR/TASK.samples.jsonl. A request that still fails after its
+retries is counted in request_errors (it is not a wrong answer); the run then exits with status 2 unless --allow-errors is given."""
 import argparse, base64, concurrent.futures as cf, json, os, pickle, re, subprocess, sys, tempfile, time, zlib
 import requests
 from datasets import load_from_disk
@@ -20,6 +21,7 @@ ap = argparse.ArgumentParser(); ap.add_argument("tasks"); ap.add_argument("out")
 ap.add_argument("--data", default="data", help="folder written by fetch.py")
 ap.add_argument("--url", default="http://127.0.0.1:8000/v1"); ap.add_argument("--model", default="odyssey-chat")
 ap.add_argument("--limit", type=int, default=0); ap.add_argument("--workers", type=int, default=256)
+ap.add_argument("--allow-errors", action="store_true", help="exit with status 0 even if requests failed (the counts are written either way)")
 A = ap.parse_args(); os.makedirs(A.out, exist_ok=True); D = A.data
 
 
@@ -209,9 +211,16 @@ def task_aime():
     return dict(by_year={k: [round(100 * sum(v) / len(v), 2), len(v)] for k, v in by.items()}, n=len(items)), rows
 
 
+failed_tasks = []
 for task in A.tasks.split(","):
     t0 = time.time(); res, rows = globals()["task_" + task]()
+    # a request that failed after its retries has finish "error:..." and an empty reply; it is counted here, apart from wrong answers
+    res["request_errors"] = sum(str(r.get("finish") or "").startswith("error:") for r in rows); res["complete"] = res["request_errors"] == 0
+    if not res["complete"]: failed_tasks.append(task)
     res["seconds"] = round(time.time() - t0); print(task, json.dumps(res), flush=True)
     json.dump(res, open(f"{A.out}/{task}.json", "w"), indent=1)
     with open(f"{A.out}/{task}.samples.jsonl", "w") as f:
         for r in rows: f.write(json.dumps(r, ensure_ascii=False) + "\n")
+if failed_tasks:
+    print("NOT COMPLETE (failed requests): " + ", ".join(failed_tasks), flush=True)
+    if not A.allow_errors: sys.exit(2)

@@ -37,7 +37,8 @@ for n in names:                                                   # byte where t
     if p.endswith(".json"):
         from tokenizers import Tokenizer; tk = Tokenizer.from_file(p); offs = lambda t: tk.encode(t, add_special_tokens=False).offsets
     else:
-        from transformers import AutoTokenizer; tk = AutoTokenizer.from_pretrained(p, trust_remote_code=True)
+        # a tokenizer that ships its own code loads only with WF_TRUST_REMOTE_CODE=1 (local model directories you have read)
+        from transformers import AutoTokenizer; tk = AutoTokenizer.from_pretrained(p, trust_remote_code=os.environ.get("WF_TRUST_REMOTE_CODE") == "1")
         offs = lambda t: tk(t, add_special_tokens=False, return_offsets_mapping=True)["offset_mapping"]
     for i in keep:
         t = docs[i]["text"]; o = offs(t)

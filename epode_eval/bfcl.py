@@ -72,6 +72,7 @@ def call_ok(call, gt):
     (name, params), = gt.items()
     if call["name"] != name: return False
     args = call["arguments"]
+    if not isinstance(args, dict): return False                     # a native call whose arguments were not a JSON object
     for p, acc in params.items():
         if p not in args:
             if "" not in acc: return False                          # "" among the accepted values marks an optional parameter
@@ -90,13 +91,15 @@ def calls_ok(calls, gts):
 
 
 def score(items, replies, tool_calls=None):
-    ok, n, rec = {}, {}, []
+    """(metrics, marks, info). marks hold the call categories only (the interval of `bfcl` is over them); info["correct"] has every
+    item, the irrelevance ones included."""
+    ok, n, rec, every = {}, {}, [], []
     for i, (it, t) in enumerate(zip(items, replies)):
         calls = (tool_calls[i] if tool_calls and tool_calls[i] is not None else None)
         calls = calls if calls is not None else parse_calls(t)
         c = it["meta"]["cat"]; n[c] = n.get(c, 0) + 1
         good = (calls == []) if c == "irrelevance" else calls_ok(calls, it["gold"])
-        ok[c] = ok.get(c, 0) + good; rec.append(bool(good) if c != "irrelevance" else None)   # interval of `bfcl` over the call categories only
+        ok[c] = ok.get(c, 0) + good; rec.append(bool(good) if c != "irrelevance" else None); every.append(bool(good))
     res = {f"bfcl_{c}": round(100 * ok.get(c, 0) / n[c], 2) for c in n}
     res["bfcl"] = round(sum(res[f"bfcl_{c}"] for c in CALL_CATS if f"bfcl_{c}" in res) / len(CALL_CATS), 2)
-    return res, rec
+    return res, rec, dict(correct=every)

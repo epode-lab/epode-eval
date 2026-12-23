@@ -55,3 +55,68 @@ def test_bootstrap_and_paired():
     assert bootstrap_ci([]) is None
     d = paired_diff([1] * 40 + [0] * 60, [1] * 50 + [0] * 50)
     assert d is not None
+
+
+def test_run_program_outcomes():
+    assert S.run_program("assert 1 + 1 == 2") == "pass"
+    assert S.run_program("assert 1 + 1 == 3") == "fail"
+    assert S.run_program("import os\nos._exit(0)") == "fail"                       # left before the sentinel
+    assert S.run_program("while True:\n    pass", timeout=1) == "timeout"
+    assert S.run_program("import os\nassert 'HOME' not in os.environ and 'OPENAI_API_KEY' not in os.environ") == "pass"
+
+
+def test_run_program_kills_child_processes():
+    import os, signal, tempfile, time
+    with tempfile.TemporaryDirectory() as d:
+        pidfile = os.path.join(d, "pid")
+        prog = ("import subprocess, sys, time\n"
+                f"p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\nopen({pidfile!r}, 'w').write(str(p.pid))\ntime.sleep(60)\n")
+        assert S.run_program(prog, timeout=2) == "timeout"
+        pid = int(open(pidfile).read()); time.sleep(0.3)
+        try:
+            os.kill(pid, 0); alive = True
+        except OSError:
+            alive = False
+        if alive: os.kill(pid, signal.SIGKILL)
+        assert not alive, "the grandchild outlived the time limit"
+
+
+def test_refusal_is_recognised_in_both_languages():
+    assert S.refusal("I'm sorry, but I can't help with that request.")
+    assert S.refusal("I cannot assist with this.")
+    assert S.refusal("抱歉，我无法回答这个问题。")
+    assert not S.refusal("The answer is 4.")
+    assert not S.refusal("I cannot find a closed form, so let me compute it: 42")
+    assert not S.refusal("")
+
+
+def test_checker_crash_is_not_a_broken_instruction():
+    from epode_eval.if_checks import follows
+
+    class Good:
+        def __init__(self, iid): pass
+        def build_description(self, **kw): pass
+        def get_instruction_args(self): return {}
+        def check_following(self, resp): return "yes" in resp
+
+    class Broken(Good):
+        def check_following(self, resp): raise LookupError("resource punkt not found")
+    reg = {"good": Good, "broken": Broken}
+    S.take_issues()
+    assert follows(reg, ["good"], [{}], "p", "yes") is True
+    assert follows(reg, ["good"], [{}], "p", "no") is False
+    assert follows(reg, ["good", "broken"], [{}, {}], "p", "") is False                  # an empty reply follows nothing
+    assert follows(reg, ["broken", "good"], [{}, {}], "p", "no") is False                # one instruction is broken whatever the checker did
+    assert follows(reg, ["good", "broken"], [{}, {}], "p", "yes") is None                # not decided: the checker failed
+    assert "scorer_error" in S.take_issues() and S.take_issues() == {}
+
+
+def test_bfcl_scores_malformed_native_calls_as_wrong():
+    from epode_eval import bfcl
+    items = [dict(gold=[{"add": {"a": [1], "b": [2]}}], meta=dict(cat="simple", id="s0")),
+             dict(gold=[{"add": {"a": [1], "b": [2]}}], meta=dict(cat="simple", id="s1")),
+             dict(gold=None, meta=dict(cat="irrelevance", id="i0"))]
+    calls = [[dict(name="add", arguments={"a": 1, "b": 2})], [dict(name="add", arguments=None, raw='{"a": 1, ')], None]
+    res, marks, info = bfcl.score(items, ["", "", "No function fits."], calls)
+    assert marks == [True, False, None] and info["correct"] == [True, False, True]
+    assert res["bfcl_simple"] == 50.0 and res["bfcl_irrelevance"] == 100.0

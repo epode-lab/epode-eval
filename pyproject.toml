@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "epode-eval"
+dynamic = ["version"]
+description = "Evaluation of base and chat language models: chat suite with per-item outcomes and confidence intervals, long context, fresh-text and tokenizer-independent benchmarks"
+readme = "README.md"
+license = {text = "Apache-2.0"}
+authors = [{name = "Yin Li"}]
+requires-python = ">=3.10"
+dependencies = []                     # the runner, the server backend, scoring and statistics use the standard library only
+
+[project.optional-dependencies]
+hf = ["torch>=2.4", "transformers>=4.45", "tokenizers>=0.19"]
+tasks = ["datasets>=2.20", "huggingface_hub>=0.24", "lm-eval>=0.4.5", "math-verify>=0.5", "langdetect", "nltk", "immutabledict", "jsonschema"]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+epode-eval = "epode_eval.run:cli"
+
+[project.urls]
+Homepage = "https://github.com/epode-lab/epode-eval"
+Models = "https://github.com/epode-lab/epode"
+
+[tool.setuptools]
+packages = ["epode_eval"]
+
+[tool.setuptools.dynamic]
+version = {attr = "epode_eval.__version__"}
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"

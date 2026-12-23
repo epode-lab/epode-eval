@@ -3,6 +3,10 @@
 Every task is zero-shot and greedy; the prompt is the plain question in the model's own chat template, so no task needs few-shot
 examples or a model-specific prompt. Scores are percentages; every task also reports the share of replies that ended by themselves
 (_stop), that loop (_loop) and the mean reply length in tokens (_len). See docs/PROTOCOLS.md for the exact rules and sample sizes.
+
+score(replies) returns (metrics, marks) or (metrics, marks, info). marks has one entry per item: True / False, or None for an item
+without a mark. info may hold "scorer_error" (indices of items whose checker failed; they count against the score and make the task
+incomplete) and "correct" (the per-item result where it differs from marks).
 """
 import glob, json, os, random, re
 from concurrent.futures import ThreadPoolExecutor
@@ -20,9 +24,16 @@ def task(name):
 
 def _ld(*a, **k):
     """datasets.load_dataset. Remote dataset code is never run implicitly: only a task that names its script dataset passes
-    trust_remote_code=True (an implicit prompt would wait on a timer and fire later, in the middle of another task)."""
+    trust_remote_code=True, together with the commit of the script that was read (an implicit prompt would wait on a timer and fire
+    later, in the middle of another task)."""
+    if k.get("trust_remote_code") and not k.get("revision"): raise ValueError("a script dataset needs a fixed revision (commit hash)")
     from datasets import load_dataset
     return load_dataset(*a, **k)
+
+
+def pct(marks):
+    """Share of True among the marks, in percent. An item whose checker failed (None) counts as not correct."""
+    return round(100 * sum(m is True for m in marks) / len(marks), 2)
 
 
 def _jsonl(repo, filename):
@@ -67,12 +78,15 @@ class IFEval(Task):
         for it, t in zip(self.items, replies):
             ok = []
             for iid, kw in zip(it["meta"]["ids"], it["meta"]["kwargs"]):
-                inst = IR.INSTRUCTION_DICT[iid](iid); inst.build_description(**{k: v for k, v in (kw or {}).items() if v is not None})
-                a = inst.get_instruction_args()
-                if a and "prompt" in a: inst.build_description(prompt=it["meta"]["prompt"])
-                ok.append(bool(t.strip() and inst.check_following(t)))
-            pl.append(all(ok)); il += ok
-        return dict(ifeval=round(100 * sum(pl) / len(pl), 2), ifeval_inst=round(100 * sum(il) / len(il), 2)), pl
+                try:
+                    inst = IR.INSTRUCTION_DICT[iid](iid); inst.build_description(**{k: v for k, v in (kw or {}).items() if v is not None})
+                    a = inst.get_instruction_args()
+                    if a and "prompt" in a: inst.build_description(prompt=it["meta"]["prompt"])
+                    ok.append(bool(t.strip() and inst.check_following(t)))
+                except Exception as e:                # a checker that raises is not a broken instruction: no mark, and the task is incomplete
+                    S.issue("scorer_error", f"{iid}: {type(e).__name__}"); ok.append(None)
+            pl.append(False if False in ok else (None if None in ok else True)); il += ok
+        return dict(ifeval=pct(pl), ifeval_inst=pct(il)), pl, dict(scorer_error=[i for i, m in enumerate(pl) if m is None])
 
 
 class _Math(Task):
@@ -107,6 +121,14 @@ class MATH500(_Math):
         return [dict(messages=U(r["problem"]), gold=r["answer"]) for r in _ld("HuggingFaceH4/MATH-500", split="test")]
 
 
+def _code_marks(name, programs):
+    """Run every program; a program that could not be started has no mark (scorer_error), a program stopped at the time limit fails."""
+    with ThreadPoolExecutor(16) as ex: out = list(ex.map(S.run_program, programs))
+    mk = [None if o == "runner_error" else o == "pass" for o in out]
+    return ({name: pct(mk), f"{name}_timeout": round(100 * out.count("timeout") / len(out), 2)}, mk,
+            dict(scorer_error=[i for i, o in enumerate(out) if o == "runner_error"]))
+
+
 @task("humaneval")
 class HumanEval(Task):
     """openai/openai_humaneval asked as a chat request; the reply's code block is run against the official tests."""
@@ -122,8 +144,7 @@ class HumanEval(Task):
             code = S.code_block(t); m = it["meta"]
             if not re.search(rf"def\s+{re.escape(m['entry'])}\s*\(", code): code = m["prompt"] + "\n" + code
             return code + "\n\n" + m["test"] + f"\n\ncheck({m['entry']})\n"
-        with ThreadPoolExecutor(16) as ex: mk = list(ex.map(S.run_tests, [prog(it, t) for it, t in zip(self.items, replies)]))
-        return dict(humaneval=round(100 * sum(mk) / len(mk), 2)), mk
+        return _code_marks("humaneval", [prog(it, t) for it, t in zip(self.items, replies)])
 
 
 @task("mbpp")
@@ -137,8 +158,7 @@ class MBPP(Task):
 
     def score(self, replies):
         progs = [S.code_block(t) + "\n\n" + "\n".join(it["meta"]["tests"]) + "\n" for it, t in zip(self.items, replies)]
-        with ThreadPoolExecutor(16) as ex: mk = list(ex.map(S.run_tests, progs))
-        return dict(mbpp=round(100 * sum(mk) / len(mk), 2)), mk
+        return _code_marks("mbpp", progs)
 
 
 class _MC(Task):
@@ -157,12 +177,15 @@ class MMLU(_MC):
         return [dict(messages=U(mc_prompt(r["question"], r["choices"])), gold="ABCD"[r["answer"]], meta=dict(subject=r.get("subject"))) for r in d]
 
 
+LOGIQA_REV = "c1eee1b2fd0ddc87777e36490f7ad54d0b97d141"      # EleutherAI/logiqa loader script as read on 2026-12-24 (last changed 2023-11-02)
+
+
 @task("logiqa")
 class LogiQA(_MC):
     """EleutherAI/logiqa test (651 logical-reasoning questions)."""
     def load(self, n, full):
         return [dict(messages=U(mc_prompt(r["context"].strip() + "\n\n" + r["question"].strip(), [o.strip() for o in r["options"]])), gold=str(r["label"]).strip().upper())
-                for r in _ld("EleutherAI/logiqa", split="test", trust_remote_code=True)]        # a script dataset (EleutherAI's loader)
+                for r in _ld("EleutherAI/logiqa", split="test", trust_remote_code=True, revision=LOGIQA_REV)]      # a script dataset
 
 
 @task("ceval")
@@ -225,9 +248,12 @@ class IFBench(Task):
 
     def score(self, replies):
         from .if_checks import follows, variants
+        def loose(it, t):
+            got = [follows(self.reg, it["meta"]["ids"], it["meta"]["kwargs"], it["meta"]["prompt"], v) for v in variants(t)]
+            return True if True in got else (None if None in got else False)
         st = [follows(self.reg, it["meta"]["ids"], it["meta"]["kwargs"], it["meta"]["prompt"], t) for it, t in zip(self.items, replies)]
-        lo = [any(follows(self.reg, it["meta"]["ids"], it["meta"]["kwargs"], it["meta"]["prompt"], v) for v in variants(t)) for it, t in zip(self.items, replies)]
-        return dict(ifbench=round(100 * sum(st) / len(st), 2), ifbench_loose=round(100 * sum(lo) / len(lo), 2)), lo
+        lo = [loose(it, t) for it, t in zip(self.items, replies)]
+        return dict(ifbench=pct(st), ifbench_loose=pct(lo)), lo, dict(scorer_error=[i for i, (a, b) in enumerate(zip(st, lo)) if a is None or b is None])
 
 
 @task("multi_if")
@@ -245,19 +271,22 @@ class MultiIF(Task):
 
     def run(self, backend):
         from .if_checks import follows
-        hist = [[] for _ in self.items]; ok = [[None] * 3 for _ in self.items]; reps = [[] for _ in self.items]
+        """A turn whose request failed (error) or whose checker raised (None) counts as not followed; the record keeps which it was."""
+        hist = [[] for _ in self.items]; ok = [[None] * 3 for _ in self.items]; reps = [[] for _ in self.items]; err = [None] * len(self.items)
         for t in range(3):
             for h, r in zip(hist, self.items): h.append({"role": "user", "content": r["turns"][t]["user"]})
-            out = [x.text for x in backend.chat(hist, self.max_new)]
-            for i, (h, r, o) in enumerate(zip(hist, self.items, out)):
-                tr = r["turns"][t]; ok[i][t] = follows(self.reg, tr["ids"], tr["kwargs"], tr["user"], o); h.append({"role": "assistant", "content": o if o.strip() else "."}); reps[i].append(o)
+            got = backend.chat(hist, self.max_new)
+            for i, (h, r, x) in enumerate(zip(hist, self.items, got)):
+                tr = r["turns"][t]; o = x.text; err[i] = err[i] or getattr(x, "error", None)
+                ok[i][t] = False if getattr(x, "error", None) else follows(self.reg, tr["ids"], tr["kwargs"], tr["user"], o)
+                h.append({"role": "assistant", "content": o if o.strip() else "."}); reps[i].append(o)
         res = {}
         for lang in ("en", "zh"):
             idx = [i for i, r in enumerate(self.items) if r["lang"] == lang]
             if not idx: continue
-            per = [100 * sum(ok[i][t] for i in idx) / len(idx) for t in range(3)]
+            per = [100 * sum(ok[i][t] is True for i in idx) / len(idx) for t in range(3)]
             res[f"multi_if_{lang}"] = round(sum(per) / 3, 2); res[f"multi_if_{lang}_turns"] = [round(x, 1) for x in per]
-        return res, [dict(lang=r["lang"], ok=o, replies=rp) for r, o, rp in zip(self.items, ok, reps)]
+        return res, [dict(lang=r["lang"], ok=o, replies=rp, error=e) for r, o, rp, e in zip(self.items, ok, reps, err)]
 
 
 @task("bfcl")

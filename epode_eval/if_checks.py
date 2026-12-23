@@ -1,5 +1,6 @@
 """Constraint checking for IFBench and Multi-IF with the checker classes of their official repositories (only the checkers are used)."""
 import csv, importlib.util, json, os, random, sys, types
+from .scoring import issue
 
 
 def variants(resp):
@@ -9,17 +10,20 @@ def variants(resp):
 
 
 def follows(registry, ids, kwargs, prompt, resp):
-    """True if resp follows every instruction. None-valued kwargs are dropped (the official loose function fails on them); instructions
-    that take the prompt get it."""
+    """True if resp follows every instruction, False if it breaks one, None if a checker itself raised (recorded as scorer_error: a
+    crash of the checker is not the model's mistake). An empty reply follows nothing. None-valued kwargs are dropped (the official
+    loose function fails on them); instructions that take the prompt get it."""
+    if not resp.strip(): return False
+    broken = False
     for iid, kw in zip(ids, kwargs):
-        inst = registry[iid](iid); kw = {k: v for k, v in (kw or {}).items() if v is not None}
         try:
+            inst = registry[iid](iid); kw = {k: v for k, v in (kw or {}).items() if v is not None}
             inst.build_description(**kw); a = inst.get_instruction_args()
             if a and "prompt" in a: inst.build_description(prompt=prompt)
-            if not (resp.strip() and inst.check_following(resp)): return False
-        except Exception:
-            return False
-    return True
+            if not inst.check_following(resp): return False
+        except Exception as e:
+            issue("scorer_error", f"{iid}: {type(e).__name__}"); broken = True
+    return None if broken else True
 
 
 def load_multi_if(repo_dir, n_per_lang=150, seed=20261222):

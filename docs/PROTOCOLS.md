@@ -21,6 +21,42 @@ repeated 12-word windows), `_len` mean reply length in tokens, `_ci95` percentil
 | bfcl | BFCL v3: simple 400, multiple 200, parallel 200, parallel_multiple 200, irrelevance 240 | 1,240 | 384 | the question; the functions passed as `tools` | calls from native tool_calls or `<tool_call>` JSON blocks; each expected call matched by a distinct emitted call (name, every required argument present, value among the accepted values; strings compared without case, spaces and `, . / - _ * ^`; 5 = 5.0; no unlisted argument); irrelevance: no call. `bfcl` = unweighted mean of the four call categories (the leaderboard's definition); `bfcl_ci95` is the interval of the pooled call items |
 | open | 200 AlpacaEval instructions (seeded) or your file | 200 | 768 | the instruction | stop, loop, length, and language match (`open_lang_match`: share of replies in the language of a clearly English or Chinese prompt) |
 
+## What happens to every item
+
+The report (`scores.json`, schema `epode.eval.result/1`, specified in
+[epode-lab/epode `specs/`](https://github.com/epode-lab/epode/tree/main/specs)) gives every item exactly one outcome and counts
+them per task; `samples.jsonl` has the outcome of each item.
+
+| Outcome | Meaning | In the score |
+|---|---|---|
+| `correct`, `wrong` | the model answered and the checker marked the answer | yes |
+| `refused` | the reply opens by declining to answer (English or Chinese patterns, first 200 characters); a split of the replies that were not correct | counts as not correct |
+| `empty` | the server answered with no text and no tool call | counts as not correct |
+| `timeout` | no answer within the time limit, after the retries | no answer exists |
+| `server_error` | connection refused or reset, HTTP error, unreadable response, after the retries; HTTP 400 / 401 / 403 / 404 / 422 are not retried | no answer exists |
+| `scorer_error` | the checker raised on the item, or the generated code could not be started | no mark exists |
+| `unscored` | the task gives the item no mark (an open prompt in no clear language) | not part of the score |
+
+A task is `complete` when its data loaded, every item was answered and the checker ran on every item. Otherwise its status is
+`load_error` (the data), `run_error` (the backend raised), or `incomplete` (some items timed out, were lost to the server or could not
+be checked; or a checker library is missing, for example `math_verify`, so that a weaker rule ran). The numbers of a task that is not
+complete are written for diagnosis and are not a result: items without an answer or a mark count as not correct, so an incomplete
+task can only read low, never high.
+
+Every requested task is tried and the report is always written, also when the run is interrupted (`status: aborted`). The command
+exits with 0 when every task is complete and with 2 otherwise; `--no-strict` exits 0 but the report keeps the marks. A run is marked
+`official` only when it is strict, has no `--limit` and every task is complete; anything else is `experimental`.
+
+## Code that runs on your machine
+
+- **Generated code** (HumanEval, MBPP, LiveCodeBench): each program runs in a fresh `python -I` in its own temporary directory and
+  process group, with only `PATH` in its environment and hard limits on CPU time, memory (Linux) and written file size; the group is
+  killed at the time limit. This is not a security sandbox: the program can read what the user can read and can reach the network.
+  Evaluate models you do not trust inside a throw-away container or VM.
+- **Model code** (`trust_remote_code`): off by default. `--trust-remote-code` turns it on; for a model id on the Hub it also needs
+  `--revision` with the full commit hash of the code you read. A local directory needs no revision.
+- **Dataset loader scripts** (LogiQA, LiveCodeBench): run at a commit hash fixed in the source.
+
 ## Comparing two models
 
 Use the same items (same seeds, same `--limit`), then `epode_eval.stats.paired_diff(a, b)` on the per-item marks of `samples.jsonl`.

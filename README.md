@@ -22,6 +22,9 @@ checkpoint, any OpenAI-compatible server (vLLM, SGLang, TGI, llama.cpp server), 
   [`stats.paired_diff`](epode_eval/stats.py) compares two models on the same items, which is the only fair way to call a change real.
   About 500 items give a standard error near 2.2 points.
 - **Fixed, seeded samples.** Where a task uses a subset of a large test set, the subset is fixed by a seed; `--full` runs everything.
+- **A failed request is not a wrong answer.** Every item gets one outcome: correct, wrong, refused, empty, timeout, server error,
+  scorer error or unscored. The report counts them per task, and a run in which any task is incomplete exits with a non-zero status
+  ([`docs/PROTOCOLS.md`](docs/PROTOCOLS.md)).
 - **Tests that cannot be gamed.**
   - Code passes only if the tests run to the end: a sentinel is printed after the asserts, so `sys.exit(0)` in a solution is a fail.
   - Function calls are matched argument by argument (the BFCL AST rules), and calling nothing is the right answer on the irrelevance items.
@@ -50,14 +53,20 @@ checkpoint, any OpenAI-compatible server (vLLM, SGLang, TGI, llama.cpp server), 
 ## Quick start
 
 ```bash
-pip install -r requirements.txt
-# chat suite on a local model (any architecture transformers can load; trust_remote_code is on)
+pip install -r requirements.txt          # or: pip install -e ".[hf,tasks]"
+# chat suite on a local model (any architecture transformers can load)
 python -m epode_eval.run --hf Qwen/Qwen3-8B --tasks ifeval,gsm8k,math500,humaneval --out results/qwen3-8b
+# a model that ships its own code (such as an Epode directory): say so; a Hub id also needs the commit hash you reviewed
+python -m epode_eval.run --hf ./odyssey_hf --trust-remote-code --tasks all --out results/odyssey
 # the same against a server
 python -m epode_eval.run --openai http://127.0.0.1:8000/v1 --model my-model --tasks all --out results/my-model
-# quick check: 50 items per task
+# quick check: 50 items per task (marked experimental in the report)
 python -m epode_eval.run --hf PATH --tasks all --limit 50 --out results/smoke
 ```
+
+The run exits with status 0 only if every task is complete; `scores.json` is written in every case and says which task failed and
+why. HumanEval and MBPP run model-written code on your machine with resource limits but without a sandbox: evaluate models you do not
+trust inside a throw-away container.
 
 IFBench and Multi-IF use the checker classes of their official repositories:
 `git clone https://github.com/allenai/IFBench` and `git clone https://github.com/facebookresearch/Multi-IF`, then point
