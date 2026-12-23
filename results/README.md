@@ -39,8 +39,9 @@ each model family the ranking by size is reproduced exactly (Spearman 1.0 on eve
 | SFT + GRPO on instructions, code and maths, 150 rounds (r003) | **60.44** | **22.33** | **33.33 / 27.33** | **64.4** | 44.2 | **50.0** | **47.2** | **51.83** | **50.33** | **36.71** | **21.56** | 96.67 | 2.67 |
 
 The SFT and RL models answer about half of the English open prompts in Chinese (s030 94 / 200, r003 95 / 200; base model 0 / 200).
-The cause is in the teacher-written SFT set: 18 % of its English prompts have Chinese answers. The open-prompt hygiene scores above do
-not capture this, and a language-match check is being added.
+The cause is in the teacher-written SFT set: 18 % of its English prompts have Chinese answers. Stop and loop rates do not show it, so
+the open-prompt task now also reports `open_lang_match`, the share of replies in the prompt's language (299 clearly English or
+Chinese prompts): base 98.3, SFT on the original dataset answers 98.7, SFT on the teacher set (s030) 66.9, r003 65.9.
 
 ## Fresh text, fluid reasoning, language understanding, UEval
 

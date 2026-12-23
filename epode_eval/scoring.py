@@ -35,6 +35,23 @@ def math_correct(text, gold):
         return str(gold).strip().replace(",", "") == a.strip()
 
 
+def script(text):
+    """'zh' when Chinese characters make up more than 30 % of the letters, 'en' when under 5 %, else None (mixed or no letters)."""
+    cjk = len(re.findall(r"[\u4e00-\u9fff]", text)); lat = len(re.findall(r"[A-Za-z]", text))
+    if cjk + lat == 0: return None
+    r = cjk / (cjk + lat)
+    return "zh" if r > 0.3 else ("en" if r < 0.05 else None)
+
+
+def same_language(prompt, reply):
+    """True / False when the prompt is clearly English or Chinese: does the reply use the prompt's language? None otherwise. An English
+    prompt fails if the reply is mostly Chinese; a Chinese prompt fails if the reply has almost no Chinese (code is allowed either way)."""
+    lp = script(prompt)
+    if lp is None: return None
+    lr = script(reply)
+    return not ((lp == "en" and lr == "zh") or (lp == "zh" and lr == "en"))
+
+
 def loops(text):
     """A reply loops when a line of more than 10 characters occurs three times, or three 12-word windows repeat."""
     lines = [l.strip() for l in text.split("\n") if len(l.strip()) > 10]

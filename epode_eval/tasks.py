@@ -187,7 +187,7 @@ class CEval(_MC):
 
 @task("open")
 class OpenPrompts(Task):
-    """Open-ended prompts for reply hygiene: natural stop rate, loop rate, length. Default: 200 AlpacaEval instructions (seeded);
+    """Open-ended prompts for reply hygiene: natural stop rate, loop rate, length, reply in the prompt's language. Default: 200 AlpacaEval instructions (seeded);
     EPODE_EVAL_OPEN=FILE.jsonl ({"prompt"} rows) uses your own set (ours adds 100 held-out Chinese prompts)."""
     max_new = 768
 
@@ -200,7 +200,12 @@ class OpenPrompts(Task):
         return [dict(messages=U(t)) for t in en[:n or 200]]
 
     def score(self, replies):
-        return {}, [None] * len(replies)
+        """Besides stop / loop / length (computed by the runner): open_lang_match = share of replies in the prompt's language, over the
+        prompts that are clearly English or Chinese (an English question answered in Chinese is a failure)."""
+        from . import scoring as S
+        mk = [S.same_language(it["messages"][-1]["content"], t) for it, t in zip(self.items, replies)]
+        ok = [m for m in mk if m is not None]
+        return (dict(open_lang_match=round(100 * sum(ok) / len(ok), 2), open_lang_n=len(ok)) if ok else {}), mk
 
 
 @task("ifbench")

@@ -19,7 +19,7 @@ repeated 12-word windows), `_len` mean reply length in tokens, `_ci95` percentil
 | logiqa | EleutherAI/logiqa test | 651 | 256 | context + question + choices as mmlu | as mmlu |
 | ceval | ceval/ceval-exam validation, 52 subjects | seeded 600 | 128 | question + "A. … D." + 请直接回答正确选项的字母。 | first "答案是 X" or first standalone A–D |
 | bfcl | BFCL v3: simple 400, multiple 200, parallel 200, parallel_multiple 200, irrelevance 240 | 1,240 | 384 | the question; the functions passed as `tools` | calls from native tool_calls or `<tool_call>` JSON blocks; each expected call matched by a distinct emitted call (name, every required argument present, value among the accepted values; strings compared without case, spaces and `, . / - _ * ^`; 5 = 5.0; no unlisted argument); irrelevance: no call. `bfcl` = unweighted mean of the four call categories (the leaderboard's definition); `bfcl_ci95` is the interval of the pooled call items |
-| open | 200 AlpacaEval instructions (seeded) or your file | 200 | 768 | the instruction | stop, loop and length only |
+| open | 200 AlpacaEval instructions (seeded) or your file | 200 | 768 | the instruction | stop, loop, length, and language match (`open_lang_match`: share of replies in the language of a clearly English or Chinese prompt) |
 
 ## Comparing two models
 
