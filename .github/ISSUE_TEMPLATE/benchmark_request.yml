@@ -1,0 +1,9 @@
+name: Benchmark request
+description: Ask for a benchmark or a model to be added to the suites
+labels: [benchmark]
+body:
+  - type: input
+    attributes: {label: Benchmark or model, description: "Name and a link to the paper, dataset or repository."}
+    validations: {required: true}
+  - type: textarea
+    attributes: {label: Why it matters, description: "What it measures that the current suites do not, and its licence."}
