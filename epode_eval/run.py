@@ -20,6 +20,12 @@ Exit status: 0 when every requested task is complete, 2 when one is not (strict,
 --limit in which every task is complete is marked "official" (see the evaluation-result specification in epode-lab/epode, specs/).
 
 Code shipped with a model runs only with --trust-remote-code; for a model id on the Hub that needs --revision COMMIT_HASH as well.
+
+--resume keeps the answers already in DIR and asks again only the items that have none (missing, timed out, lost to the server); the
+checkers run on every item again, so a resumed report reads the same as an uninterrupted one. Reports of one or more runs:
+
+    epode-eval report DIR [DIR ...] [--out REPORT.md]     tables of scores, statuses and outcomes (Markdown)
+    epode-eval compare DIR_A DIR_B                        per task: difference B - A on the shared items, with a paired 95 % interval
 """
 import argparse, json, os, sys, time
 from . import __version__
@@ -59,8 +65,27 @@ def _issues(found):
            [f"scorer_error: {v[0]} ({len(v)} times)" for k, v in found.items() if k == "scorer_error"]
 
 
-def run_task(t, backend):
-    """(flat metrics, sample records, report entry) of one loaded task. Raises only if the backend itself raises."""
+RETRY = ("timeout", "server_error")
+
+
+def _answer(backend, convs, max_new, tools, prior):
+    """Replies of the backend, reusing prior answers where there are some: prior[i] is a sample record of an earlier run of the same
+    item, or None. Only items without a prior record or whose earlier request failed are asked again."""
+    from .backends import Reply
+    if not prior:
+        return backend.chat(convs, max_new, tools=tools), 0
+    ask = [i for i in range(len(convs)) if prior[i] is None or prior[i].get("outcome") in RETRY]
+    out = [None if i in set(ask) else Reply(prior[i]["reply"], bool(prior[i]["stopped"]), prior[i].get("tool_calls"), prior[i].get("n_tokens", 0))
+           for i in range(len(convs))]
+    if ask:
+        got = backend.chat([convs[i] for i in ask], max_new, tools=[tools[i] for i in ask] if tools else None)
+        for i, r in zip(ask, got): out[i] = r
+    return out, len(convs) - len(ask)
+
+
+def run_task(t, backend, prior=None):
+    """(flat metrics, sample records, report entry) of one loaded task. Raises only if the backend itself raises.
+    prior: sample records of an earlier run of this task, by item index (resume); a multi-turn task is run again whole."""
     t0 = time.time(); S.take_issues(); name = t.name
     if t.multi_turn:
         res, rec = t.run(backend); n = len(rec); res[f"{name}_n"] = len(t.items)
@@ -69,7 +94,9 @@ def run_task(t, backend):
         e = _entry(n, outs, _issues(S.take_issues()), t0, dict(res)); res[f"{name}_s"] = e["seconds"]
         return res, [dict(task=name, i=i, **r) for i, r in enumerate(rec)], e
     tools = t.tools() if hasattr(t, "tools") else None
-    out = backend.chat([it["messages"] for it in t.items], t.max_new, tools=tools)
+    if prior is not None and (len(prior) != len(t.items) or any(p is not None and p.get("messages") != it["messages"] for p, it in zip(prior, t.items))):
+        prior = None                         # the items changed since the earlier run (other --limit, --full or data): ask everything
+    out, reused = _answer(backend, [it["messages"] for it in t.items], t.max_new, tools, prior)
     txt = [r.text for r in out]; n = len(out)
     res = {f"{name}_n": n, f"{name}_stop": round(100 * sum(r.stopped for r in out) / n, 2), f"{name}_loop": round(100 * sum(S.loops(x) for x in txt) / n, 2),
            f"{name}_len": round(sum(r.n_tokens for r in out) / n, 1)}
@@ -86,10 +113,24 @@ def run_task(t, backend):
     if marks and any(m is not None for m in marks):
         c = bootstrap_ci([m for m in marks if m is not None]); ci = [c[1], c[2]] if c else None; res[f"{name}_ci95"] = ci
     e = _entry(n, outs, problems + _issues(S.take_issues()), t0, {k: v for k, v in res.items()}, ci); res[f"{name}_s"] = e["seconds"]
-    rec = [dict(task=name, i=i, messages=it["messages"], reply=r.text, stopped=r.stopped, ok=(None if mk is None else bool(mk)), outcome=o,
-                **({"error": r.detail or r.error} if r.error else {}), meta=it.get("meta"))
+    if reused: e["reused"] = reused
+    rec = [dict(task=name, i=i, messages=it["messages"], reply=r.text, stopped=r.stopped, n_tokens=r.n_tokens, ok=(None if mk is None else bool(mk)),
+                outcome=o, **({"tool_calls": r.tool_calls} if r.tool_calls else {}), **({"error": r.detail or r.error} if r.error else {}), meta=it.get("meta"))
            for i, (it, r, mk, o) in enumerate(zip(t.items, out, marks, outs))]
     return res, rec, e
+
+
+def load_prior(out):
+    """Sample records of an earlier run in OUT, as {task: [record or None by item index]}, and its report (or None)."""
+    path = os.path.join(out, "samples.jsonl")
+    if not os.path.exists(path): return {}, None
+    by = {}
+    for line in open(path):
+        if not line.strip(): continue
+        r = json.loads(line); by.setdefault(r["task"], {})[r["i"]] = r
+    prior = {t: [d.get(i) for i in range(max(d) + 1)] for t, d in by.items()}
+    rp = os.path.join(out, "scores.json")
+    return prior, (json.load(open(rp)) if os.path.exists(rp) else None)
 
 
 def _write(path, obj):
@@ -99,15 +140,21 @@ def _write(path, obj):
     os.replace(tmp, path)
 
 
-def evaluate(backend, names, out, limit=0, full=False, strict=True, registry=None, backend_info=None):
-    """Run the named tasks and return the report (also written to OUT/scores.json after every task and at the end)."""
+def evaluate(backend, names, out, limit=0, full=False, strict=True, registry=None, backend_info=None, resume=False):
+    """Run the named tasks and return the report (also written to OUT/scores.json after every task and at the end).
+    resume: keep the answers of an earlier run in OUT and ask only the items it has no answer for (missing, timed out, lost to the
+    server); its checker runs again on every item. A task the earlier run completed is not asked again at all."""
     registry = REGISTRY if registry is None else registry
     os.makedirs(out, exist_ok=True); path = os.path.join(out, "scores.json")
+    prior, prior_rep = load_prior(out) if resume else ({}, None)
+    if resume and prior_rep and (prior_rep.get("args") or {}).get("limit", limit) != limit:
+        raise ValueError(f"--resume with --limit {limit}, but the run in {out} used --limit {prior_rep['args']['limit']}")
     rep = dict(schema=SCHEMA, harness=dict(name="epode-eval", version=__version__), model=getattr(backend, "name", None), backend=backend_info or {},
-               created=now(), finished=None, args=dict(tasks=list(names), limit=limit, full=full, strict=strict), status="running",
+               created=now(), finished=None, args=dict(tasks=list(names), limit=limit, full=full, strict=strict, resumed=bool(prior)), status="running",
                result_class="experimental", incomplete=[], outcomes={}, tasks={}, limit=limit, full=full)
+    tmp_samples = os.path.join(out, "samples.jsonl.tmp")      # written as the run goes, put in place at the end (resume reads the old file)
     try:
-        with open(os.path.join(out, "samples.jsonl"), "w") as f:
+        with open(tmp_samples, "w") as f:
             for nm in names:
                 t0 = time.time()
                 try:
@@ -121,7 +168,7 @@ def evaluate(backend, names, out, limit=0, full=False, strict=True, registry=Non
                                             seconds=round(time.time() - t0, 1))
                 else:
                     try:
-                        res, rec, entry = run_task(t, backend)
+                        res, rec, entry = run_task(t, backend, prior.get(nm) if not t.multi_turn else None)
                     except Exception as e:
                         print(f"{nm}: failed ({type(e).__name__}: {str(e)[:160]})", flush=True); rep[f"{nm}_error"] = repr(e)[:300]
                         rep["tasks"][nm] = dict(status="run_error", n=len(t.items), outcomes={}, metrics={}, ci95=None,
@@ -146,6 +193,7 @@ def evaluate(backend, names, out, limit=0, full=False, strict=True, registry=Non
         if rep["status"] == "done": rep["status"] = "incomplete" if rep["incomplete"] else "complete"
         rep["result_class"] = "official" if rep["status"] == "complete" and strict and not limit else "experimental"
         rep["finished"] = now(); _write(path, rep)
+        if os.path.exists(tmp_samples): os.replace(tmp_samples, os.path.join(out, "samples.jsonl"))
     return rep
 
 
@@ -167,6 +215,7 @@ def main(argv=None):
     ap.add_argument("--timeout", type=float, default=1800, help="seconds before one request counts as timed out (server backend)")
     ap.add_argument("--retries", type=int, default=4, help="extra attempts after a failed request (server backend)")
     ap.add_argument("--extra", default=None, help='JSON merged into every request, e.g. \'{"stop_token_ids": [9, 0, 4]}\' for a vLLM server')
+    ap.add_argument("--resume", action="store_true", help="keep the answers already in OUT and ask only the missing, timed-out and lost items")
     a = ap.parse_args(argv)
     from .backends import HFBackend, OpenAIBackend
     if a.hf:
@@ -177,11 +226,16 @@ def main(argv=None):
         be = OpenAIBackend(a.openai, a.model, concurrency=a.concurrency, timeout=a.timeout, retries=a.retries, extra=extra)
         info = dict(kind="openai", replicas=len(be.urls), extra=extra, timeout=a.timeout, retries=a.retries)      # the address is not recorded
     names = ALL if a.tasks == "all" else [x for x in a.tasks.split(",") if x]
-    return evaluate(be, names, a.out, limit=a.limit, full=a.full, strict=a.strict, backend_info=info)
+    return evaluate(be, names, a.out, limit=a.limit, full=a.full, strict=a.strict, backend_info=info, resume=a.resume)
 
 
 def cli(argv=None):
-    """Entry point of `python -m epode_eval.run` and `epode-eval`: the exit status says whether the run is complete."""
+    """Entry point of `python -m epode_eval.run` and `epode-eval`: the exit status says whether the run is complete.
+    `epode-eval report ...` and `epode-eval compare ...` go to epode_eval.report."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] in ("report", "compare"):
+        from .report import main as report_main
+        return report_main(argv)
     try:
         rep = main(argv)
     except KeyboardInterrupt:

@@ -64,6 +64,10 @@ python -m epode_eval.run --openai http://127.0.0.1:8000/v1 --model my-model --ta
 python -m epode_eval.run --hf PATH --tasks all --limit 50 --out results/smoke
 ```
 
+A run that was interrupted or lost requests is continued with `--resume` (only the items without an answer are asked again).
+`epode-eval report DIR [DIR ...]` prints the tables of one or more runs, and `epode-eval compare A B` the paired difference per
+task with its 95 % interval.
+
 The run exits with status 0 only if every task is complete; `scores.json` is written in every case and says which task failed and
 why. HumanEval and MBPP run model-written code on your machine with resource limits but without a sandbox: evaluate models you do not
 trust inside a throw-away container.

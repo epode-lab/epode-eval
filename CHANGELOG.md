@@ -20,7 +20,9 @@ Changes that alter what a run does:
 - `frontier/run.py` counts failed requests per task and exits with status 2 when there are any; `frontier/fetch.py` exits
   non-zero when a set could not be fetched.
 
-Added: `scores.json` follows `epode.eval.result/1` (the old flat keys are kept); `pyproject.toml` and the `epode-eval` command;
+Added: `--resume` (keeps the answers already in the output folder, asks only the missing, timed-out and lost items, checks every
+item again); `epode-eval report` (tables of one or more runs) and `epode-eval compare` (paired difference per task with its
+interval); `scores.json` follows `epode.eval.result/1` (the old flat keys are kept); `pyproject.toml` and the `epode-eval` command;
 `--timeout`, `--retries`; CPU tests of the backend and the runner.
 
 ## 0.1.0

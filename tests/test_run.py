@@ -222,3 +222,63 @@ def test_report_follows_the_specification(tmp_path):
     for r in reports:
         assert sorted(e.message for e in check.iter_errors(r)) == []
         assert r["schema"] == schema["title"]
+
+
+# ------------------------------------------------------------------ resume, report, compare
+def test_resume_asks_only_what_has_no_answer(tmp_path):
+    asked = []
+
+    def flaky_then_fine(first):
+        def fn(convs, max_new, tools):
+            asked.append([c[-1]["content"] for c in convs])
+            return mixed(convs, max_new, tools) if first else [Reply(c[-1]["content"], True) for c in convs]
+        return fn
+    rep1 = R.evaluate(CallableBackend(flaky_then_fine(True)), ["echo", "other"], str(tmp_path), registry=REG)
+    assert rep1["status"] == "incomplete" and rep1["outcomes"]["server_error"] == 1 and rep1["outcomes"]["timeout"] == 1
+    asked.clear()
+    rep2 = R.evaluate(CallableBackend(flaky_then_fine(False)), ["echo", "other"], str(tmp_path), registry=REG, resume=True)
+    assert asked == [["epsilon"], ["two"]]                           # only the lost and the timed-out item are asked again
+    e = rep2["tasks"]["echo"]
+    assert e["status"] == "complete" and e["reused"] == 4 and e["outcomes"] == dict(correct=2, wrong=1, refused=1, empty=1, timeout=0, server_error=0,
+                                                                                 scorer_error=0, unscored=0)
+    assert rep2["status"] == "complete" and rep2["args"]["resumed"] is True
+    _, rows = read(tmp_path)
+    assert len(rows) == 7 and [r["reply"] for r in rows[:5]] == ["alpha", "something else", "I'm sorry, but I can't help with that.", "", "epsilon"]
+    asked.clear()                                                    # a run that is already complete asks nothing
+    rep3 = R.evaluate(CallableBackend(flaky_then_fine(False)), ["echo", "other"], str(tmp_path), registry=REG, resume=True)
+    assert asked == [] and rep3["status"] == "complete" and rep3["tasks"]["echo"]["outcomes"] == e["outcomes"]
+
+
+def test_resumed_report_equals_an_uninterrupted_one(tmp_path):
+    def stop_on_two(convs, max_new, tools):
+        if len(convs) == 2: raise KeyboardInterrupt
+        return [(c[-1]["content"], True) for c in convs]
+    with pytest.raises(KeyboardInterrupt):
+        R.evaluate(CallableBackend(stop_on_two), ["echo", "other"], str(tmp_path / "r"), registry=REG)
+    resumed = R.evaluate(PERFECT, ["echo", "other"], str(tmp_path / "r"), registry=REG, resume=True)
+    whole = R.evaluate(PERFECT, ["echo", "other"], str(tmp_path / "w"), registry=REG)
+    keep = ("status", "result_class", "incomplete", "outcomes")
+    assert {k: resumed[k] for k in keep} == {k: whole[k] for k in keep}
+    assert {t: (d["status"], d["outcomes"], d["metrics"]["echo" if t == "echo" else "other"]) for t, d in resumed["tasks"].items()} == \
+           {t: (d["status"], d["outcomes"], d["metrics"]["echo" if t == "echo" else "other"]) for t, d in whole["tasks"].items()}
+    assert read(tmp_path / "r")[1] == read(tmp_path / "w")[1]
+
+
+def test_resume_does_not_mix_runs_with_a_different_limit(tmp_path):
+    R.evaluate(PERFECT, ["echo"], str(tmp_path), registry=REG, limit=2)
+    with pytest.raises(ValueError, match="limit"):
+        R.evaluate(PERFECT, ["echo"], str(tmp_path), registry=REG, limit=0, resume=True)
+
+
+def test_report_and_compare(tmp_path, capsys):
+    from epode_eval import report as RP
+    R.evaluate(CallableBackend(mixed), ["echo", "other", "nodata"], str(tmp_path / "a"), registry=REG)
+    R.evaluate(PERFECT, ["echo", "other"], str(tmp_path / "b"), registry=REG)
+    text = RP.report([RP.load(str(tmp_path / "a")), RP.load(str(tmp_path / "b"))])
+    assert "| echo | incomplete (20.0) | 100.0" in text and "| nodata | load_error |" in text and "experimental" in text and "official" in text
+    md, rows = RP.compare(str(tmp_path / "a"), str(tmp_path / "b"))
+    echo = next(r for r in rows if r["task"] == "echo")
+    assert echo["n"] == 5 and echo["diff"] == 80.0 and not echo["complete"] and "echo *" in md
+    assert R.cli(["report", str(tmp_path / "a"), str(tmp_path / "b"), "--out", str(tmp_path / "r.md")]) == 0 and (tmp_path / "r.md").read_text() == text
+    assert R.cli(["compare", str(tmp_path / "a"), str(tmp_path / "b")]) == 0 and "| echo * | 5 | +80.00" in capsys.readouterr().out
+    assert R.cli(["report", str(tmp_path / "missing")]) == 1
