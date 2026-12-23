@@ -102,7 +102,7 @@ def run_task(t, backend, prior=None):
            f"{name}_len": round(sum(r.n_tokens for r in out) / n, 1)}
     problems, info = [], {}
     try:
-        got = t.score(txt, [r.tool_calls for r in out]) if name == "bfcl" else t.score(txt)
+        got = t.score(txt, [r.tool_calls for r in out]) if hasattr(t, "tools") else t.score(txt)      # function-calling tasks get the native calls
         sc, marks = got[0], list(got[1]); info = got[2] if len(got) > 2 else {}
     except Exception as e:                    # the checker as a whole failed: the replies are kept, nothing is marked
         sc, marks, info = {}, [None] * n, dict(scorer_error=list(range(n))); problems.append(f"scorer failed: {type(e).__name__}: {str(e)[:200]}")
