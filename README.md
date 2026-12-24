@@ -17,11 +17,11 @@ checkpoint, any OpenAI-compatible server (vLLM, SGLang, TGI, llama.cpp server), 
 From a release wheel, with one command (Python 3.10 to 3.12; the releases list the wheel of each version with its `SHA256SUMS`):
 
 ```bash
-pip install https://github.com/epode-lab/epode-eval/releases/download/v0.2.0/epode_eval-0.2.0-py3-none-any.whl
+pip install https://github.com/epode-lab/epode-eval/releases/download/v0.3.0/epode_eval-0.3.0-py3-none-any.whl
 ```
 
 The core needs only the standard library. Local models need `[hf]` and the benchmark tasks need `[tasks]`, for example
-`pip install "epode-eval[hf,tasks] @ https://github.com/epode-lab/epode-eval/releases/download/v0.2.0/epode_eval-0.2.0-py3-none-any.whl"`.
+`pip install "epode-eval[hf,tasks] @ https://github.com/epode-lab/epode-eval/releases/download/v0.3.0/epode_eval-0.3.0-py3-none-any.whl"`.
 For development, from a checkout: `pip install -e ".[hf,tasks,dev]"`. To try it without a GPU or private weights, [Tiny Epode](https://github.com/epode-lab/epode/blob/main/tiny/README.md)
 trains a small Epode model on a CPU in a few minutes and runs this package against it.
 

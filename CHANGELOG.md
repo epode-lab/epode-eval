@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-25)
 
 Correctness, round two (each with a test that reproduces the reported case):
 
