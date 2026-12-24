@@ -95,7 +95,7 @@ Current numbers for the Epode models and the reference models are in [`results/R
 - **Fresh text** (bits per byte, lower is better): Qwen3-14B-Base and Qwen3-30B-A3B-Base 0.599, DeepSeek-V2-Lite 0.661, Odyssey 15B
   0.706, Saga 7B 0.725 (15 models). Odyssey makes the most use of new words that the document itself has introduced.
 - **Fluid reasoning** (0 = guessing, 1 = all correct): Qwen3-14B-Base 0.64, Saga 7B 0.40, Odyssey 15B 0.36 (15 models).
-- **Odyssey 15B base** at step 38,750 (163B of 300B tokens): avg8 71.12, MMLU 52.16, MMLU-Pro 27.15, GSM8K 59.59.
+- **Odyssey 15B base** at step 39,750 (167B of 300B tokens): avg8 71.23, MMLU 52.33, MMLU-Pro 27.28, GSM8K 59.89.
 - **Odyssey 15B chat** after SFT and RL (r003): IFEval 60.4, GSM8K 64.4, HumanEval 50.0, MMLU 51.8, natural stop 96.7 %, loops 2.7 %.
 - **Long context**: the base model was trained at 4,096 tokens. RULER goes 66.0 → 20.2 from 4K to 16K; long-context training is in
   progress.
