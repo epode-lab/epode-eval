@@ -309,4 +309,23 @@ class BFCL(Task):
         return score(self.items, replies, tool_calls)
 
 
+def qa_task(path, name="qa", max_new=64):
+    """A task made from a JSONL file of {"question", "answer"} rows (optional "id"): the reply is correct when it contains the answer
+    (case and surrounding spaces ignored). For a quick check of a model on your own questions; it is not a benchmark."""
+    rows = [json.loads(line) for line in open(path, encoding="utf-8") if line.strip()]
+    bad = [i for i, r in enumerate(rows) if not isinstance(r.get("question"), str) or not isinstance(r.get("answer"), str)]
+    if bad:
+        raise ValueError(f"{path}: rows {bad[:5]} need a string 'question' and a string 'answer'")
+
+    class QA(Task):
+        def load(self, n, full):
+            return [dict(messages=U(r["question"]), gold=r["answer"], meta=dict(id=r.get("id", i))) for i, r in enumerate(rows)]
+
+        def score(self, replies):
+            marks = [it["gold"].strip().lower() in t.lower() for it, t in zip(self.items, replies)]
+            return {name: pct(marks)}, marks
+    QA.name, QA.max_new, QA.official = name, max_new, False      # your own questions: never an Official result
+    return QA
+
+
 ALL = ["ifeval", "ifbench", "multi_if", "gsm8k", "gsm_plus", "math500", "humaneval", "mbpp", "mmlu", "ceval", "logiqa", "bfcl", "open"]

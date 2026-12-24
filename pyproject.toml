@@ -1,5 +1,7 @@
+# Packaging is the same in every Epode repository (epode specs/development.md): setuptools >= 77, SPDX licence, version from the
+# package, Python 3.10-3.12, every dependency with a lower and an upper bound. Release wheels are built from a tag by CI.
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,23 +9,37 @@ name = "epode-eval"
 dynamic = ["version"]
 description = "Evaluation of base and chat language models: chat suite with per-item outcomes and confidence intervals, long context, fresh-text and tokenizer-independent benchmarks"
 readme = "README.md"
-license = {text = "Apache-2.0"}
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [{name = "Yin Li"}]
 requires-python = ">=3.10"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = []                     # the runner, the server backend, scoring and statistics use the standard library only
 
 [project.optional-dependencies]
-hf = ["torch>=2.4", "transformers>=4.45", "tokenizers>=0.19"]
-tasks = ["datasets>=2.20", "huggingface_hub>=0.24", "lm-eval>=0.4.5", "math-verify>=0.5", "langdetect", "nltk", "immutabledict", "jsonschema"]
-dev = ["pytest>=8", "ruff>=0.6"]
+hf = ["torch>=2.4,<3", "transformers>=4.56,<5", "tokenizers>=0.19,<0.23"]
+tasks = ["datasets>=2.20,<5", "huggingface_hub>=0.24,<2", "lm-eval>=0.4.5,<0.5", "math-verify>=0.5,<1", "langdetect>=1.0.9,<2", "nltk>=3.8,<4",
+         "immutabledict>=4,<5", "jsonschema>=4,<5"]
+dev = ["pytest>=8,<10", "ruff>=0.6,<1", "jsonschema>=4,<5"]
 
 [project.scripts]
 epode-eval = "epode_eval.run:cli"
 
 [project.urls]
 Homepage = "https://github.com/epode-lab/epode-eval"
+Source = "https://github.com/epode-lab/epode-eval"
+Issues = "https://github.com/epode-lab/epode-eval/issues"
+Changelog = "https://github.com/epode-lab/epode-eval/blob/main/CHANGELOG.md"
+Specifications = "https://github.com/epode-lab/epode/tree/main/specs"
 Models = "https://github.com/epode-lab/epode"
-
 [tool.setuptools]
 packages = ["epode_eval"]
 

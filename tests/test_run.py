@@ -254,7 +254,7 @@ def test_resumed_report_equals_an_uninterrupted_one(tmp_path):
         if len(convs) == 2: raise KeyboardInterrupt
         return [(c[-1]["content"], True) for c in convs]
     with pytest.raises(KeyboardInterrupt):
-        R.evaluate(CallableBackend(stop_on_two), ["echo", "other"], str(tmp_path / "r"), registry=REG)
+        R.evaluate(CallableBackend(stop_on_two, name="perfect"), ["echo", "other"], str(tmp_path / "r"), registry=REG)   # the same model
     resumed = R.evaluate(PERFECT, ["echo", "other"], str(tmp_path / "r"), registry=REG, resume=True)
     whole = R.evaluate(PERFECT, ["echo", "other"], str(tmp_path / "w"), registry=REG)
     keep = ("status", "result_class", "incomplete", "outcomes")
@@ -282,3 +282,96 @@ def test_report_and_compare(tmp_path, capsys):
     assert R.cli(["report", str(tmp_path / "a"), str(tmp_path / "b"), "--out", str(tmp_path / "r.md")]) == 0 and (tmp_path / "r.md").read_text() == text
     assert R.cli(["compare", str(tmp_path / "a"), str(tmp_path / "b")]) == 0 and "| echo * | 5 | +80.00" in capsys.readouterr().out
     assert R.cli(["report", str(tmp_path / "missing")]) == 1
+
+
+def test_qa_task_from_a_jsonl_file(tmp_path, monkeypatch):
+    """--qa FILE adds the task "qa": correct when the reply contains the answer (case ignored); a row without a string question
+    or answer is refused when the task is made."""
+    from epode_eval.tasks import qa_task
+    f = tmp_path / "q.jsonl"
+    f.write_text('{"question": "capital of France?", "answer": "Paris"}\n{"id": "b", "question": "2+2?", "answer": "4"}\n')
+    replies = {"capital of France?": "It is paris.", "2+2?": "five"}
+    be = CallableBackend(lambda convs, max_new, tools: [(replies[c[-1]["content"]], True) for c in convs], name="m")
+    rep = R.evaluate(be, ["qa"], str(tmp_path / "out"), registry={"qa": qa_task(str(f))})
+    assert rep["status"] == "complete" and rep["tasks"]["qa"]["metrics"]["qa"] == 50.0
+    assert rep["result_class"] == "experimental"                 # own questions are never an Official result
+    assert rep["tasks"]["qa"]["outcomes"]["correct"] == 1 and rep["tasks"]["qa"]["outcomes"]["wrong"] == 1
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text('{"question": "x"}\n')
+    with pytest.raises(ValueError):
+        qa_task(str(bad))
+
+
+# ------------------------------------------------------------------ run identity and completeness
+WRONG = CallableBackend(lambda convs, max_new, tools: [("no", True) for c in convs], name="wrong")
+
+
+def test_resume_rejects_a_different_model(tmp_path):
+    """Model B resumed in model A's folder must not take A's answers (it would score 100 without being asked anything)."""
+    a = R.evaluate(PERFECT, ["echo"], str(tmp_path), registry=REG)
+    assert a["tasks"]["echo"]["metrics"]["echo"] == 100.0
+    with pytest.raises(ValueError, match="different run.*model"):
+        R.evaluate(WRONG, ["echo"], str(tmp_path), registry=REG, resume=True)
+    assert json.load(open(tmp_path / "scores.json"))["model"] == "perfect"         # the earlier run is left as it was
+
+
+def test_resume_rejects_a_different_checkpoint_or_sampling(tmp_path):
+    info = dict(kind="openai", extra={"temperature": 0.0}, fingerprint={"checkpoint": "aaa"})
+    R.evaluate(PERFECT, ["echo"], str(tmp_path), registry=REG, backend_info=info)
+    for changed in (dict(info, fingerprint={"checkpoint": "bbb"}), dict(info, extra={"temperature": 0.7})):
+        with pytest.raises(ValueError, match="different run.*backend"):
+            R.evaluate(PERFECT, ["echo"], str(tmp_path), registry=REG, backend_info=changed, resume=True)
+    rep = R.evaluate(PERFECT, ["echo"], str(tmp_path), registry=REG, backend_info=dict(info, timeout=5, retries=0), resume=True)
+    assert rep["tasks"]["echo"]["reused"] == 5                                    # time-outs and retries do not change answers
+
+
+def test_resume_refuses_a_run_that_cannot_be_identified(tmp_path):
+    R.evaluate(PERFECT, ["echo"], str(tmp_path), registry=REG)
+    rep = json.load(open(tmp_path / "scores.json")); del rep["fingerprint"]
+    json.dump(rep, open(tmp_path / "scores.json", "w"))                          # as written by an older version
+    with pytest.raises(ValueError, match="no fingerprint"):
+        R.evaluate(PERFECT, ["echo"], str(tmp_path), registry=REG, resume=True)
+    os.remove(tmp_path / "scores.json")
+    with pytest.raises(ValueError, match="no scores.json"):
+        R.evaluate(PERFECT, ["echo"], str(tmp_path), registry=REG, resume=True)
+
+
+def test_changed_requests_are_asked_again(tmp_path):
+    """Same model, but the task now asks with another token budget: the earlier answers are not reused."""
+    R.evaluate(PERFECT, ["echo"], str(tmp_path), registry=REG)
+
+    class Longer(Echo):
+        max_new = 64
+    rep = R.evaluate(PERFECT, ["echo"], str(tmp_path), registry={"echo": Longer}, resume=True)
+    assert "reused" not in rep["tasks"]["echo"] and rep["tasks"]["echo"]["request"]["max_new"] == 64
+
+
+def test_lost_replies_make_the_task_incomplete_not_official(tmp_path):
+    """A backend that answers 1 of 5 requests: the other 4 are server errors, the task is incomplete, the report is not Official
+    (it was 100 % and Official when the reply count was taken from the backend)."""
+    one = CallableBackend(lambda convs, max_new, tools: [(convs[0][-1]["content"], True)], name="lossy")
+    rep = R.evaluate(one, ["echo"], str(tmp_path), registry=REG)
+    e = rep["tasks"]["echo"]
+    assert e["n"] == 5 and e["outcomes"]["correct"] == 1 and e["outcomes"]["server_error"] == 4
+    assert e["status"] == "incomplete" and rep["status"] == "incomplete" and rep["result_class"] == "experimental"
+    assert e["metrics"]["echo_n"] == 5 and len(read(tmp_path)[1]) == 5
+    many = CallableBackend(lambda convs, max_new, tools: [("x", True)] * (len(convs) + 1), name="extra")
+    rep = R.evaluate(many, ["echo"], str(tmp_path / "b"), registry=REG)
+    assert rep["tasks"]["echo"]["status"] == "run_error" and rep["result_class"] == "experimental"
+
+
+def test_a_scorer_that_returns_too_few_marks_is_a_scorer_failure(tmp_path):
+    class Short(Echo):
+        def score(self, replies):
+            return {self.name: 100.0}, [True]                                    # one mark for five items
+    rep = R.evaluate(PERFECT, ["echo"], str(tmp_path), registry={"echo": Short})
+    assert rep["tasks"]["echo"]["status"] == "incomplete" and rep["tasks"]["echo"]["outcomes"]["scorer_error"] == 5
+    assert rep["result_class"] == "experimental"
+
+
+def test_resume_keeps_the_samples_of_the_other_tasks(tmp_path):
+    R.evaluate(PERFECT, ["echo", "other"], str(tmp_path), registry=REG)
+    rep = R.evaluate(PERFECT, ["echo"], str(tmp_path), registry=REG, resume=True)      # only one task named
+    _, rows = read(tmp_path)
+    assert sorted({r["task"] for r in rows}) == ["echo", "other"] and len(rows) == 7
+    assert set(rep["tasks"]) == {"echo", "other"} and rep["status"] == "complete"

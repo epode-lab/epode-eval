@@ -27,7 +27,7 @@ checkers run on every item again, so a resumed report reads the same as an unint
     epode-eval report DIR [DIR ...] [--out REPORT.md]     tables of scores, statuses and outcomes (Markdown)
     epode-eval compare DIR_A DIR_B                        per task: difference B - A on the shared items, with a paired 95 % interval
 """
-import argparse, json, os, sys, time
+import argparse, hashlib, json, os, sys, time
 from . import __version__
 from . import scoring as S
 from .stats import bootstrap_ci
@@ -73,14 +73,25 @@ def _answer(backend, convs, max_new, tools, prior):
     item, or None. Only items without a prior record or whose earlier request failed are asked again."""
     from .backends import Reply
     if not prior:
-        return backend.chat(convs, max_new, tools=tools), 0
+        return complete(backend.chat(convs, max_new, tools=tools), len(convs)), 0
     ask = [i for i in range(len(convs)) if prior[i] is None or prior[i].get("outcome") in RETRY]
-    out = [None if i in set(ask) else Reply(prior[i]["reply"], bool(prior[i]["stopped"]), prior[i].get("tool_calls"), prior[i].get("n_tokens", 0))
+    asked = set(ask)
+    out = [None if i in asked else Reply(prior[i]["reply"], bool(prior[i]["stopped"]), prior[i].get("tool_calls"), prior[i].get("n_tokens", 0))
            for i in range(len(convs))]
     if ask:
-        got = backend.chat([convs[i] for i in ask], max_new, tools=[tools[i] for i in ask] if tools else None)
-        for i, r in zip(ask, got): out[i] = r
+        got = complete(backend.chat([convs[i] for i in ask], max_new, tools=[tools[i] for i in ask] if tools else None), len(ask))
+        for i, r in zip(ask, got, strict=True): out[i] = r
     return out, len(convs) - len(ask)
+
+
+def complete(replies, n):
+    """Exactly n replies: a backend that returns fewer (or more) than it was asked for has lost requests. The missing ones become
+    server errors, so the task cannot be complete, let alone Official; extra replies cannot be matched to items and are an error."""
+    from .backends import Reply
+    replies = list(replies)
+    if len(replies) > n:
+        raise RuntimeError(f"the backend returned {len(replies)} replies for {n} requests")
+    return replies + [Reply("", False, error="server_error", detail="no reply was returned for this item") for _ in range(n - len(replies))]
 
 
 def run_task(t, backend, prior=None):
@@ -88,26 +99,31 @@ def run_task(t, backend, prior=None):
     prior: sample records of an earlier run of this task, by item index (resume); a multi-turn task is run again whole."""
     t0 = time.time(); S.take_issues(); name = t.name
     if t.multi_turn:
-        res, rec = t.run(backend); n = len(rec); res[f"{name}_n"] = len(t.items)
+        res, rec = t.run(backend); rec = list(rec); n = len(t.items); res[f"{name}_n"] = n
+        lost = [f"{n - len(rec)} of {n} items have no record"] if len(rec) != n else []
+        if len(rec) > n: raise RuntimeError(f"the task returned {len(rec)} records for {n} items")
         outs = [outcome(" ".join(r.get("replies") or []), r.get("error"), None if None in r["ok"] else all(r["ok"]), None in r["ok"]) for r in rec]
-        for r, o in zip(rec, outs): r["outcome"] = o
-        e = _entry(n, outs, _issues(S.take_issues()), t0, dict(res)); res[f"{name}_s"] = e["seconds"]
+        for r, o in zip(rec, outs, strict=True): r["outcome"] = o
+        outs += ["server_error"] * (n - len(rec))
+        e = _entry(n, outs, lost + _issues(S.take_issues()), t0, dict(res)); res[f"{name}_s"] = e["seconds"]
         return res, [dict(task=name, i=i, **r) for i, r in enumerate(rec)], e
     tools = t.tools() if hasattr(t, "tools") else None
     if prior is not None and (len(prior) != len(t.items) or any(p is not None and p.get("messages") != it["messages"] for p, it in zip(prior, t.items))):
         prior = None                         # the items changed since the earlier run (other --limit, --full or data): ask everything
     out, reused = _answer(backend, [it["messages"] for it in t.items], t.max_new, tools, prior)
-    txt = [r.text for r in out]; n = len(out)
+    txt = [r.text for r in out]; n = len(t.items)
     res = {f"{name}_n": n, f"{name}_stop": round(100 * sum(r.stopped for r in out) / n, 2), f"{name}_loop": round(100 * sum(S.loops(x) for x in txt) / n, 2),
            f"{name}_len": round(sum(r.n_tokens for r in out) / n, 1)}
     problems, info = [], {}
     try:
         got = t.score(txt, [r.tool_calls for r in out]) if hasattr(t, "tools") else t.score(txt)      # function-calling tasks get the native calls
         sc, marks = got[0], list(got[1]); info = got[2] if len(got) > 2 else {}
+        if len(marks) != n: raise RuntimeError(f"the scorer returned {len(marks)} marks for {n} items")
     except Exception as e:                    # the checker as a whole failed: the replies are kept, nothing is marked
         sc, marks, info = {}, [None] * n, dict(scorer_error=list(range(n))); problems.append(f"scorer failed: {type(e).__name__}: {str(e)[:200]}")
     res.update(sc)
     bad, right = set(info.get("scorer_error") or ()), info.get("correct") or marks
+    if len(right) != n: right = [None] * n
     outs = [outcome(r.text, r.error, right[i], i in bad, bool(r.tool_calls)) for i, r in enumerate(out)]
     ci = None
     if marks and any(m is not None for m in marks):
@@ -116,8 +132,40 @@ def run_task(t, backend, prior=None):
     if reused: e["reused"] = reused
     rec = [dict(task=name, i=i, messages=it["messages"], reply=r.text, stopped=r.stopped, n_tokens=r.n_tokens, ok=(None if mk is None else bool(mk)),
                 outcome=o, **({"tool_calls": r.tool_calls} if r.tool_calls else {}), **({"error": r.detail or r.error} if r.error else {}), meta=it.get("meta"))
-           for i, (it, r, mk, o) in enumerate(zip(t.items, out, marks, outs))]
+           for i, (it, r, mk, o) in enumerate(zip(t.items, out, marks, outs, strict=True))]
     return res, rec, e
+
+
+VOLATILE = ("timeout", "retries", "replicas")             # backend settings that do not change the answers
+
+
+def fingerprint(backend, backend_info, full):
+    """What makes two runs the same run: the model, the backend and its settings that change answers (sampling, template, revision,
+    checkpoint hashes passed with --fingerprint), the harness version and the item set. --resume reuses answers only within one run."""
+    info = {k: v for k, v in (backend_info or {}).items() if k not in VOLATILE}
+    return dict(model=getattr(backend, "name", None), backend=info, harness=__version__, full=full)
+
+
+def request_of(t, tools):
+    """What the backend is asked for one task: its token budget and a hash of every item's messages and tools."""
+    h = hashlib.sha256(json.dumps([[it["messages"] for it in t.items], tools], sort_keys=True, default=str).encode()).hexdigest()
+    return dict(max_new=t.max_new, items=len(t.items), sha256=h)
+
+
+def check_resume(prior_rep, fp, out, have_samples):
+    """Refuse to resume another run: a different model, backend, sampling, template, harness or item set, or a run that cannot show
+    what it was (no report, or a report without a fingerprint)."""
+    if not have_samples and prior_rep is None:
+        return
+    if prior_rep is None:
+        raise ValueError(f"--resume: {out} has samples but no scores.json, so the earlier run cannot be identified; run without --resume")
+    pf = prior_rep.get("fingerprint")
+    if pf is None:
+        raise ValueError(f"--resume: the run in {out} has no fingerprint (written before epode-eval 0.3), so it cannot be shown to be the "
+                         "same run; run without --resume")
+    if pf != fp:
+        diff = sorted(k for k in set(pf) | set(fp) if pf.get(k) != fp.get(k))
+        raise ValueError(f"--resume: the run in {out} is a different run (differs in: {', '.join(diff)}); its answers are not reused")
 
 
 def load_prior(out):
@@ -143,13 +191,22 @@ def _write(path, obj):
 def evaluate(backend, names, out, limit=0, full=False, strict=True, registry=None, backend_info=None, resume=False):
     """Run the named tasks and return the report (also written to OUT/scores.json after every task and at the end).
     resume: keep the answers of an earlier run in OUT and ask only the items it has no answer for (missing, timed out, lost to the
-    server); its checker runs again on every item. A task the earlier run completed is not asked again at all."""
+    server); its checker runs again on every item. A task the earlier run completed is not asked again at all. Resuming is refused
+    unless the earlier run has the same fingerprint (model, backend settings, harness, item set); the resumed run covers every task
+    of the earlier one, so no earlier sample is dropped."""
     registry = REGISTRY if registry is None else registry
     os.makedirs(out, exist_ok=True); path = os.path.join(out, "scores.json")
     prior, prior_rep = load_prior(out) if resume else ({}, None)
+    fp = fingerprint(backend, backend_info, full)
+    if resume:
+        check_resume(prior_rep, fp, out, bool(prior))
     if resume and prior_rep and (prior_rep.get("args") or {}).get("limit", limit) != limit:
         raise ValueError(f"--resume with --limit {limit}, but the run in {out} used --limit {prior_rep['args']['limit']}")
+    if resume and prior_rep:                  # the resumed run covers every task of the earlier one, so none of its samples is dropped
+        names = list(dict.fromkeys(list((prior_rep.get("args") or {}).get("tasks") or []) + list(names)))
+    prior_req = {k: v.get("request") for k, v in ((prior_rep or {}).get("tasks") or {}).items()}
     rep = dict(schema=SCHEMA, harness=dict(name="epode-eval", version=__version__), model=getattr(backend, "name", None), backend=backend_info or {},
+               fingerprint=fp,
                created=now(), finished=None, args=dict(tasks=list(names), limit=limit, full=full, strict=strict, resumed=bool(prior)), status="running",
                result_class="experimental", incomplete=[], outcomes={}, tasks={}, limit=limit, full=full)
     tmp_samples = os.path.join(out, "samples.jsonl.tmp")      # written as the run goes, put in place at the end (resume reads the old file)
@@ -164,16 +221,23 @@ def evaluate(backend, names, out, limit=0, full=False, strict=True, registry=Non
                     if not t.items: raise ValueError("the task has no items")
                 except Exception as e:
                     print(f"{nm}: not loaded ({type(e).__name__}: {str(e)[:160]})", flush=True); rep[f"{nm}_error"] = repr(e)[:300]
+                    for r in prior.get(nm) or []:                  # keep the earlier answers of a task that could not be loaded this time
+                        if r: f.write(json.dumps(r, ensure_ascii=False) + "\n")
                     rep["tasks"][nm] = dict(status="load_error", n=0, outcomes={}, metrics={}, ci95=None, problems=[f"{type(e).__name__}: {str(e)[:300]}"],
                                             seconds=round(time.time() - t0, 1))
                 else:
+                    req = request_of(t, t.tools() if hasattr(t, "tools") else None)
+                    pr = prior.get(nm) if not t.multi_turn and prior_req.get(nm) == req else None     # same requests, or ask everything
                     try:
-                        res, rec, entry = run_task(t, backend, prior.get(nm) if not t.multi_turn else None)
+                        res, rec, entry = run_task(t, backend, pr)
                     except Exception as e:
                         print(f"{nm}: failed ({type(e).__name__}: {str(e)[:160]})", flush=True); rep[f"{nm}_error"] = repr(e)[:300]
                         rep["tasks"][nm] = dict(status="run_error", n=len(t.items), outcomes={}, metrics={}, ci95=None,
-                                                problems=[f"{type(e).__name__}: {str(e)[:300]}"], seconds=round(time.time() - t0, 1))
+                                                problems=[f"{type(e).__name__}: {str(e)[:300]}"], seconds=round(time.time() - t0, 1), request=req)
+                        for r in prior.get(nm) or []:              # keep the earlier answers of a task that failed this time
+                            if r: f.write(json.dumps(r, ensure_ascii=False) + "\n")
                     else:
+                        entry["request"] = req
                         rep.update(res); rep["tasks"][nm] = entry
                         for r in rec: f.write(json.dumps(r, ensure_ascii=False) + "\n")
                         f.flush()
@@ -191,7 +255,8 @@ def evaluate(backend, names, out, limit=0, full=False, strict=True, registry=Non
         for nm in names: done.setdefault(nm, dict(status="not_run", n=0, outcomes={}, metrics={}, ci95=None, problems=["the run ended before this task"], seconds=0))
         rep["outcomes"] = {k: sum(d["outcomes"].get(k, 0) for d in done.values()) for k in OUTCOMES}
         if rep["status"] == "done": rep["status"] = "incomplete" if rep["incomplete"] else "complete"
-        rep["result_class"] = "official" if rep["status"] == "complete" and strict and not limit else "experimental"
+        official_tasks = all(getattr(registry.get(nm), "official", True) for nm in names)      # a task may say it is not a benchmark
+        rep["result_class"] = "official" if rep["status"] == "complete" and strict and not limit and official_tasks else "experimental"
         rep["finished"] = now(); _write(path, rep)
         if os.path.exists(tmp_samples): os.replace(tmp_samples, os.path.join(out, "samples.jsonl"))
     return rep
@@ -199,6 +264,19 @@ def evaluate(backend, names, out, limit=0, full=False, strict=True, registry=Non
 
 def exit_code(report, strict=True):
     return 2 if strict and report["status"] != "complete" else 0
+
+
+def _sha(text_or_file):
+    if not text_or_file: return None
+    data = open(text_or_file, "rb").read() if os.path.isfile(text_or_file) else str(text_or_file).encode()
+    return hashlib.sha256(data).hexdigest()
+
+
+def _weights(model_dir):
+    """SHA-256 of the weight files named in a local model folder's epode_checkpoint.json, if it has one (cheap: they are written there)."""
+    p = os.path.join(model_dir, "epode_checkpoint.json")
+    if not os.path.isfile(p): return None
+    return [w.get("sha256") for w in json.load(open(p)).get("weights", [])]
 
 
 def main(argv=None):
@@ -216,17 +294,29 @@ def main(argv=None):
     ap.add_argument("--retries", type=int, default=4, help="extra attempts after a failed request (server backend)")
     ap.add_argument("--extra", default=None, help='JSON merged into every request, e.g. \'{"stop_token_ids": [9, 0, 4]}\' for a vLLM server')
     ap.add_argument("--resume", action="store_true", help="keep the answers already in OUT and ask only the missing, timed-out and lost items")
+    ap.add_argument("--fingerprint", action="append", default=[], metavar="KEY=VALUE",
+                    help="what else identifies the model (e.g. checkpoint=<sha256>); part of the run's fingerprint, which --resume must match")
+    ap.add_argument("--qa", default=None, metavar="FILE", help='add the task "qa": your own questions, a JSONL file of {"question", "answer"} rows '
+                    "(correct when the reply contains the answer)")
     a = ap.parse_args(argv)
     from .backends import HFBackend, OpenAIBackend
     if a.hf:
         be = HFBackend(a.hf, budget_tokens=a.budget_tokens, chat_template=a.chat_template, trust_remote_code=a.trust_remote_code, revision=a.revision)
-        info = dict(kind="hf", revision=a.revision, trust_remote_code=a.trust_remote_code)
+        info = dict(kind="hf", revision=a.revision, trust_remote_code=a.trust_remote_code, chat_template=_sha(a.chat_template),
+                    weights=_weights(a.hf))
     else:
         extra = json.loads(a.extra) if a.extra else None
         be = OpenAIBackend(a.openai, a.model, concurrency=a.concurrency, timeout=a.timeout, retries=a.retries, extra=extra)
         info = dict(kind="openai", replicas=len(be.urls), extra=extra, timeout=a.timeout, retries=a.retries)      # the address is not recorded
+    bad = [x for x in a.fingerprint if "=" not in x]
+    if bad: ap.error(f"--fingerprint takes KEY=VALUE, not {bad[0]!r}")
+    if a.fingerprint: info["fingerprint"] = dict(x.split("=", 1) for x in a.fingerprint)
     names = ALL if a.tasks == "all" else [x for x in a.tasks.split(",") if x]
-    return evaluate(be, names, a.out, limit=a.limit, full=a.full, strict=a.strict, backend_info=info, resume=a.resume)
+    registry = REGISTRY
+    if a.qa:
+        from .tasks import qa_task
+        registry = dict(REGISTRY, qa=qa_task(a.qa))
+    return evaluate(be, names, a.out, limit=a.limit, full=a.full, strict=a.strict, registry=registry, backend_info=info, resume=a.resume)
 
 
 def cli(argv=None):

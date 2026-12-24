@@ -12,6 +12,19 @@ context, fresh-text language modelling and tokenizer-independent understanding t
 This is the evaluation code behind the [Epode](https://github.com/epode-lab/epode) models. It works on any model: a local Hugging Face
 checkpoint, any OpenAI-compatible server (vLLM, SGLang, TGI, llama.cpp server), or a model inside a training process.
 
+## Install
+
+From a release wheel, with one command (Python 3.10 to 3.12; the releases list the wheel of each version with its `SHA256SUMS`):
+
+```bash
+pip install https://github.com/epode-lab/epode-eval/releases/download/v0.2.0/epode_eval-0.2.0-py3-none-any.whl
+```
+
+The core needs only the standard library. Local models need `[hf]` and the benchmark tasks need `[tasks]`, for example
+`pip install "epode-eval[hf,tasks] @ https://github.com/epode-lab/epode-eval/releases/download/v0.2.0/epode_eval-0.2.0-py3-none-any.whl"`.
+For development, from a checkout: `pip install -e ".[hf,tasks,dev]"`. To try it without a GPU or private weights, [Tiny Epode](https://github.com/epode-lab/epode/blob/main/tiny/README.md)
+trains a small Epode model on a CPU in a few minutes and runs this package against it.
+
 ## Design rules
 
 - **The model's own chat template, zero-shot, greedy.** No few-shot examples and no model-specific prompt wording, so a chat model
@@ -62,9 +75,14 @@ python -m epode_eval.run --hf ./odyssey_hf --trust-remote-code --tasks all --out
 python -m epode_eval.run --openai http://127.0.0.1:8000/v1 --model my-model --tasks all --out results/my-model
 # quick check: 50 items per task (marked experimental in the report)
 python -m epode_eval.run --hf PATH --tasks all --limit 50 --out results/smoke
+# your own questions: a JSONL file of {"question", "answer"} rows, correct when the reply contains the answer (not a benchmark)
+python -m epode_eval.run --openai http://127.0.0.1:8000/v1 --model my-model --tasks qa --qa my_questions.jsonl --out results/qa
 ```
 
-A run that was interrupted or lost requests is continued with `--resume` (only the items without an answer are asked again).
+A run that was interrupted or lost requests is continued with `--resume` (only the items without an answer are asked again). It is
+refused unless the earlier run is the same run: same model, backend settings that change answers (sampling, template, revision,
+weight hashes from the model folder's manifest or `--fingerprint checkpoint=<sha256>`), harness version and items. A backend that
+returns fewer replies than it was asked for has lost the rest: they count as server errors, so the run cannot be Official.
 `epode-eval report DIR [DIR ...]` prints the tables of one or more runs, and `epode-eval compare A B` the paired difference per
 task with its 95 % interval.
 

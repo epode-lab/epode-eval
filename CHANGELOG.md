@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+Correctness (each with a test that fails on 0.2.0):
+
+- **`--resume` refuses another run's answers.** Every report has a `fingerprint` (model, the backend settings that change answers,
+  harness version, item set) and every task a `request` (token budget, item count, hash of messages and tools). A resume into a
+  report with another fingerprint is refused, and so is one into a report that has none (0.2.0 reports) or no report. Before
+  this, model B resumed in model A's folder took A's answers without asking B anything. A task whose request changed is asked
+  again. `--fingerprint KEY=VALUE` adds what else identifies the model (a checkpoint hash). For a local model folder with an
+  `epode_checkpoint.json`, its weight hashes are added automatically.
+- **Reply counts are enforced.** The item count comes from the task, not from what the backend returned. A missing reply is a
+  `server_error`, so the task is incomplete and the run cannot be Official. Before this, 1 reply for 5 items reported 100 % and
+  Official. Extra replies, or a scorer returning another number of marks than items, fail the task; the records use
+  `zip(strict=True)`.
+- **A resumed run keeps every earlier task's samples.** It covers all tasks of the earlier run. A task that fails to load or run
+  this time keeps its earlier samples.
+- Resume reuses answers in linear time (the asked set was rebuilt for every item).
+- A task can mark itself as not a benchmark (`official = False`). Such tasks are never in an Official report; the `qa` task is one.
+
+- `--qa FILE` adds the task `qa`: your own questions from a JSONL file of `{"question", "answer"}` rows, correct when the reply
+  contains the answer. For quick checks such as the Tiny Epode quick start; it is not a benchmark.
+- Packaging: SPDX licence, classifiers for Python 3.10–3.12, project URLs, and a lower and an upper bound on every optional
+  dependency. CI installs the built wheel alone and uses it on 3.10, 3.11 and 3.12. On a tag, the release files and
+  `SHA256SUMS` are attached to the GitHub release.
+- The integration CI also runs Tiny Epode (the whole pipeline on a tiny model trained from scratch on CPU) against this
+  repository.
+
 ## 0.2.0 (2026-12-24)
 
 Changes that alter what a run does:

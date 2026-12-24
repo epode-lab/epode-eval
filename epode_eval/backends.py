@@ -130,7 +130,7 @@ class OpenAIBackend:
     def chat(self, convs, max_new, tools=None, prefixes=None):
         if prefixes and any(prefixes): raise ValueError("answer prefixes need a backend that sees the rendered prompt (HFBackend)")
         tl = tools or [None] * len(convs)
-        with ThreadPoolExecutor(self.conc * len(self.urls)) as ex: return list(ex.map(lambda a: self._one(a[1][0], max_new, a[1][1], a[0]), enumerate(zip(convs, tl))))
+        with ThreadPoolExecutor(self.conc * len(self.urls)) as ex: return list(ex.map(lambda a: self._one(a[1][0], max_new, a[1][1], a[0]), enumerate(zip(convs, tl, strict=True))))
 
 
 class CallableBackend:
