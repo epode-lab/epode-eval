@@ -253,7 +253,8 @@ class IFBench(Task):
             return True if True in got else (None if None in got else False)
         st = [follows(self.reg, it["meta"]["ids"], it["meta"]["kwargs"], it["meta"]["prompt"], t) for it, t in zip(self.items, replies)]
         lo = [loose(it, t) for it, t in zip(self.items, replies)]
-        return dict(ifbench=pct(st), ifbench_loose=pct(lo)), lo, dict(scorer_error=[i for i, (a, b) in enumerate(zip(st, lo)) if a is None or b is None])
+        # the marks are the strict ones, the headline metric's: its interval and the paired comparison use exactly them
+        return dict(ifbench=pct(st), ifbench_loose=pct(lo)), st, dict(scorer_error=[i for i, (a, b) in enumerate(zip(st, lo)) if a is None or b is None])
 
 
 @task("multi_if")

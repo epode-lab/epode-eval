@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+Correctness, round two (each with a test that reproduces the reported case):
+
+- **A batch with a lost reply is not used.** If the backend returns fewer replies than requests, which one is missing is unknown:
+  all of them become server errors, and a resume asks them all again. Before this, the missing reply was assumed to be the last,
+  so every reply after the lost one was marked against the wrong item; a resume then reported 40 % as Official.
+- **Results are committed as one unit.** `samples.jsonl` is written and renamed first, then `scores.json`, which records the
+  samples' SHA-256, count and `run_id`. A resume refuses a pair that does not match. During a run the report is in
+  `progress.json`, and `scores.json` changes only at the commit. Before this, a failed rename could pair model B's report with
+  model A's samples, and B resumed at 100 % Official.
+- **Answers are reused per request.** Every record carries `key` (a hash of messages and tools) and `request` (the key plus the
+  token budget). A resume reuses an answer only for the same request hash, never by position. Before this, a run with a new
+  budget that failed kept the old records, and the next resume reused them.
+- **An interrupted resume keeps every earlier sample** of the tasks it did not finish (Ctrl+C used to leave none).
+- **`epode-eval compare` pairs items by request hash** and says how many it shares. A task with no common item is not compared;
+  two disjoint sets used to give n = 5 and a "real" difference.
+- IFBench passes its strict marks (the headline metric) to the interval and the comparison, not the loose ones.
+- An empty task list (`--tasks ","`) is refused instead of reporting complete and Official.
+
+- **A report names the weights it evaluated, or it is not Official.** `fingerprint.identity` is the SHA-256 of the weights (a
+  local folder's manifest or files, or what an epode-inference server lists on `/v1/models`), a 40-character Hub commit, or a
+  hash passed with `--fingerprint checkpoint=` / `commit=` / `manifest=`. A model name is not an identity. Without one, the
+  report is Experimental (`result_class_note` says why), and `--resume` is refused: the same served name can stand for other
+  weights. `--resume-unverified` forces it, and that report is Experimental too. Before this, model B served under model A's
+  name and resumed without a weights hash took A's answers and was Official.
+
 Correctness (each with a test that fails on 0.2.0):
 
 - **`--resume` refuses another run's answers.** Every report has a `fingerprint` (model, the backend settings that change answers,

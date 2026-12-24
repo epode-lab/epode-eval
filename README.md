@@ -81,7 +81,10 @@ python -m epode_eval.run --openai http://127.0.0.1:8000/v1 --model my-model --ta
 
 A run that was interrupted or lost requests is continued with `--resume` (only the items without an answer are asked again). It is
 refused unless the earlier run is the same run: same model, backend settings that change answers (sampling, template, revision,
-weight hashes from the model folder's manifest or `--fingerprint checkpoint=<sha256>`), harness version and items. A backend that
+weight hashes), harness version and items, and it must name the weights. The weights are named by their SHA-256: from a local
+folder's manifest or files, from an epode-inference server's `/v1/models`, a Hub `--revision` commit, or
+`--fingerprint checkpoint=<sha256>`. Without that, the resume is refused (`--resume-unverified` forces it and makes the report
+Experimental), and no report is Official: a model name such as `odyssey-chat` can serve other weights tomorrow. A backend that
 returns fewer replies than it was asked for has lost the rest: they count as server errors, so the run cannot be Official.
 `epode-eval report DIR [DIR ...]` prints the tables of one or more runs, and `epode-eval compare A B` the paired difference per
 task with its 95 % interval.

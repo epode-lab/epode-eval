@@ -91,6 +91,23 @@ class OpenAIBackend:
         self.key = os.environ.get(api_key_env, ""); self.conc, self.timeout, self.extra = concurrency, timeout, extra or {}
         self.retries, self.backoff = retries, backoff
 
+    def served_weights(self):
+        """The SHA-256 of the weights the server reports for this model on GET /v1/models (epode-inference does, from the
+        checkpoint's manifest), or None. Every replica must report the same weights."""
+        import urllib.request
+        seen = []
+        for u in self.urls:
+            try:
+                with urllib.request.urlopen(u[: -len("/chat/completions")] + "/models", timeout=30) as r:
+                    d = json.loads(r.read())
+            except Exception:
+                return None
+            m = next((x for x in d.get("data", []) if x.get("id") == self.model), None)
+            w = ((m or {}).get("checkpoint") or {}).get("sha256")
+            if not w: return None
+            seen.append(list(w))
+        return seen[0] if seen and all(x == seen[0] for x in seen) else None
+
     @staticmethod
     def _calls(message):
         """tool_calls of a response message as [{"name", "arguments"}]. Arguments that are not a JSON object are the model's mistake,

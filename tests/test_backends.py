@@ -133,3 +133,41 @@ def test_remote_code_from_a_local_directory_needs_no_revision(tmp_path):
 def test_hf_backend_refuses_before_loading_anything():
     with pytest.raises(ValueError, match="commit hash"):                                          # raised before torch is imported
         HFBackend("org/model-with-code", trust_remote_code=True)
+
+
+def test_served_weights_come_from_the_server_models_list():
+    """An epode-inference server lists the SHA-256 of the weights it serves on GET /v1/models; the backend reads them (every replica
+    must report the same) and a server that lists none gives None."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from epode_eval.backends import OpenAIBackend
+
+    def server(models):
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                body = json.dumps({"object": "list", "data": models}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        h = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=h.serve_forever, daemon=True).start()
+        return h, f"http://127.0.0.1:{h.server_address[1]}/v1"
+    a, ua = server([{"id": "m", "checkpoint": {"sha256": ["a" * 64]}}])
+    b, ub = server([{"id": "m", "checkpoint": {"sha256": ["b" * 64]}}])
+    c, uc = server([{"id": "m"}])
+    try:
+        assert OpenAIBackend(ua, "m").served_weights() == ["a" * 64]
+        assert OpenAIBackend(f"{ua},{ua}", "m").served_weights() == ["a" * 64]
+        assert OpenAIBackend(f"{ua},{ub}", "m").served_weights() is None          # replicas that serve different weights
+        assert OpenAIBackend(uc, "m").served_weights() is None
+        assert OpenAIBackend(ua, "other").served_weights() is None
+    finally:
+        for h in (a, b, c):
+            h.shutdown()
+            h.server_close()

@@ -59,30 +59,54 @@ def report(reps):
 
 
 def marks(d):
-    """{task: {item index: 0/1}} from a run's samples.jsonl; items without a mark are left out."""
+    """{task: {request hash: 0/1}} from a run's samples.jsonl: an item is identified by what was asked (messages, tools, token
+    budget), not by its position. Records written before request hashes existed are identified by a hash of their messages.
+    Items without a mark are left out."""
+    import hashlib
     by = {}
     for line in open(os.path.join(d, "samples.jsonl")):
         if not line.strip(): continue
         r = json.loads(line)
         if r.get("ok") is None or isinstance(r.get("ok"), list): continue
-        by.setdefault(r["task"], {})[r["i"]] = 1.0 if r["ok"] else 0.0
+        key = r.get("request") or ("m:" + hashlib.sha256(json.dumps(r.get("messages"), sort_keys=True).encode()).hexdigest()[:32]
+                                   if r.get("messages") is not None else None)
+        if key is None: continue
+        by.setdefault(r["task"], {})[key] = 1.0 if r["ok"] else 0.0
     return by
 
 
 def compare(a_dir, b_dir):
-    """(Markdown, rows): per task present in both runs, B - A in points on the shared items with a paired 95 % interval."""
+    """(Markdown, rows): per task present in both runs, B - A in points on the items both runs were asked in exactly the same way,
+    with a paired 95 % interval. Items are paired by their request hash; a task with no shared item is not compared (a paired test
+    on different items is meaningless), and one where the runs do not share every item says how many they share."""
     ra, rb = load(a_dir), load(b_dir); ma, mb = marks(ra["_dir"]), marks(rb["_dir"])
     rows = []
     for t in [t for t in ma if t in mb]:
-        d = paired_diff(ma[t], mb[t])
-        if d is None: continue
+        shared = sorted(set(ma[t]) & set(mb[t]))
+        cover = round(len(shared) / max(len(ma[t]), len(mb[t])), 4)
         sa = (ra.get("tasks") or {}).get(t, {}).get("status"); sb = (rb.get("tasks") or {}).get(t, {}).get("status")
+        if not shared:
+            rows.append(dict(task=t, n=0, diff=None, low=None, high=None, real=False, complete=False, coverage=0.0,
+                             note="no item in common: not compared"))
+            continue
+        d = paired_diff({k: ma[t][k] for k in shared}, {k: mb[t][k] for k in shared})
+        if d is None: continue
         real = d["low"] > 0 or d["high"] < 0
-        rows.append(dict(task=t, n=d["n"], diff=d["diff"], low=d["low"], high=d["high"], real=real, complete=sa == "complete" and sb == "complete"))
-    out = [f"# {_label(rb)} against {_label(ra)}", "", "Difference B − A in points on the items both runs marked, with a paired bootstrap 95 % "
-           "interval. A change is real when the interval excludes 0. Rows marked * compare tasks that are not complete in both runs.", "",
-           "| Task | Items | B − A | 95 % interval | Real |", "|---|--:|--:|---|---|"]
-    out += [f"| {r['task']}{'' if r['complete'] else ' *'} | {r['n']} | {r['diff']:+.2f} | [{r['low']:+.2f}, {r['high']:+.2f}] | {'yes' if r['real'] else 'no'} |" for r in rows]
+        rows.append(dict(task=t, n=d["n"], diff=d["diff"], low=d["low"], high=d["high"], real=real, coverage=cover,
+                         complete=sa == "complete" and sb == "complete" and cover == 1.0))
+    ha, hb = (ra.get("harness") or {}).get("version"), (rb.get("harness") or {}).get("version")
+    out = [f"# {_label(rb)} against {_label(ra)}", "", "Difference B − A in points on the items both runs were asked in exactly the same way "
+           "(same messages, tools and token budget), with a paired bootstrap 95 % interval. A change is real when the interval excludes 0. "
+           "Rows marked * compare tasks that are not complete in both runs or do not share all their items.", ""]
+    if ha != hb:
+        out += [f"The two runs were scored by different harness versions ({ha} and {hb}).", ""]
+    out += ["| Task | Shared items | Coverage | B − A | 95 % interval | Real |", "|---|--:|--:|--:|---|---|"]
+    for r in rows:
+        if r["diff"] is None:
+            out.append(f"| {r['task']} * | 0 | 0 % | — | — | {r['note']} |")
+        else:
+            out.append(f"| {r['task']}{'' if r['complete'] else ' *'} | {r['n']} | {100 * r['coverage']:.0f} % | {r['diff']:+.2f} | "
+                       f"[{r['low']:+.2f}, {r['high']:+.2f}] | {'yes' if r['real'] else 'no'} |")
     return "\n".join(out) + "\n", rows
 
 
